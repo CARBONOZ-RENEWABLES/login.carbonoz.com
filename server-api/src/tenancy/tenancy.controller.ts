@@ -21,6 +21,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
 import {
+  EBatterySource,
   EMachineCredentialType,
   ERole,
   Prisma,
@@ -28,6 +29,7 @@ import {
   User,
 } from '@prisma/client';
 import { GenericResponse } from 'src/__shared__/dto';
+import { BATTERY_METRICS } from 'src/solar/read/battery-source';
 import { AllowRoles, GetUser } from 'src/auth/decorators';
 import { JwtGuard } from 'src/auth/guard/jwt.guard';
 import { RolesGuard } from 'src/auth/guard/roles.guard';
@@ -394,7 +396,9 @@ export class AdminTenancyController {
    * new zone's days from the readings; rows of the old zone stay correct for
    * it (backfill invalidation ignores the zone) and are reused if it returns.
    */
-  @ApiOkResponse({ description: 'Site time zone and/or location changed' })
+  @ApiOkResponse({
+    description: 'Site time zone, location and/or battery source changed',
+  })
   @Patch('sites/:siteId')
   async updateSite(
     @Param('siteId') siteId: string,
@@ -405,6 +409,7 @@ export class AdminTenancyController {
       ...(dto.timezone !== undefined && { timezone: dto.timezone }),
       ...(dto.latitude !== undefined && { latitude: dto.latitude }),
       ...(dto.longitude !== undefined && { longitude: dto.longitude }),
+      ...(await this.batterySourceChange(siteId, dto)),
     };
     if (!Object.keys(data).length)
       throw new BadRequestException('Nothing to change');
@@ -420,6 +425,49 @@ export class AdminTenancyController {
       'site',
       await this.prisma.site.findUnique({ where: { id: siteId } }),
     );
+  }
+
+  /**
+   * Battery source change of a site (see solar/read/battery-source.ts):
+   * - INVERTER or null: back to the default; both fields cleared.
+   * - BMS: needs the sign (`bmsPowerPositive`), and the site's readings must
+   *   actually carry a BMS power next to the inverter value; otherwise every
+   *   battery figure would go missing.
+   * Stored readings are never touched; cached energy days of the old source
+   * are recomputed from them on the next request.
+   */
+  private async batterySourceChange(siteId: string, dto: UpdateSiteDto) {
+    const { batterySource, bmsPowerPositive } = dto;
+    if (batterySource === undefined) {
+      if (bmsPowerPositive !== undefined)
+        throw new BadRequestException(
+          'bmsPowerPositive is set together with batterySource BMS',
+        );
+      return {};
+    }
+    if (batterySource === null || batterySource === EBatterySource.INVERTER) {
+      if (bmsPowerPositive != null)
+        throw new BadRequestException(
+          'bmsPowerPositive only applies to batterySource BMS',
+        );
+      return { batterySource: null, bmsPowerPositive: null };
+    }
+    if (!bmsPowerPositive)
+      throw new BadRequestException(
+        'batterySource BMS needs bmsPowerPositive (CHARGING or DISCHARGING)',
+      );
+    const reported = await this.prisma.solarMetric.count({
+      where: {
+        siteId,
+        deviceKind: 'SYSTEM',
+        key: BATTERY_METRICS.SYSTEM.bms,
+      },
+    });
+    if (!reported)
+      throw new BadRequestException(
+        `This site's readings carry no BMS battery power (${BATTERY_METRICS.SYSTEM.bms}); keep INVERTER`,
+      );
+    return { batterySource, bmsPowerPositive };
   }
 
   @ApiOkResponse({

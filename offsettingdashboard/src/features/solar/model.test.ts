@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setLanguage } from '../../i18n'
 import type { DeviceKind, SolarDevice, SolarOverview } from './api'
 import { allMetricRows, buildSite, formatMetric, freshness, headline, metricMeta } from './model'
 import { energyFlowState } from './flowState'
@@ -148,5 +149,47 @@ describe('dynamic metrics', () => {
     expect(freshness(overview([dev('A', 'SYSTEM', 'sys', { pv_power_w: 1 }, { stale: true })]))).toEqual({ tone: 'warning', label: 'Delayed' })
     expect(freshness(overview([]))).toEqual({ tone: 'neutral', label: 'No data yet' })
     expect(freshness(undefined).label).toBe('No data yet')
+  })
+})
+
+describe('battery source as the API delivers it', () => {
+  afterEach(() => setLanguage('en'))
+
+  it('BMS site, reading without the BMS value: no battery power, never the battery bank fallback (F1)', () => {
+    // What the API sends for a BMS-sourced site when the BMS value is missing:
+    // neither the system nor the bank carries a battery power.
+    const h = headline(buildSite(overview([dev('A', 'SYSTEM', 'sys', { soc_pct: 41 }), dev('A', 'BATTERY', 'battery-bank', { soc_pct: 41 })])))
+    expect(h.battery).toBeUndefined()
+    expect(h.soc).toBe(41)
+    // With the value: the converted system power wins over the bank.
+    const ok = headline(
+      buildSite(
+        overview([
+          dev('A', 'SYSTEM', 'sys', { battery_power_w: -240, battery_inverter_power_w: 270, battery_bms_power_w: 240 }),
+          dev('A', 'BATTERY', 'battery-bank', { power_w: -240, battery_inverter_power_w: 270, bms_power_w: 240 }),
+        ]),
+      ),
+    )
+    expect(ok.battery).toBe(-240)
+  })
+
+  it('raw BMS and inverter readings have their own labels in every language (F4)', () => {
+    const expected = {
+      en: ['Battery power (BMS raw reading)', 'Battery power (inverter reading)', 'Battery current (BMS raw reading)'],
+      de: ['Batterieleistung (BMS-Rohwert)', 'Batterieleistung (Wechselrichter-Messwert)', 'Batteriestrom (BMS-Rohwert)'],
+      fr: ['Puissance batterie (valeur brute BMS)', 'Puissance batterie (mesure onduleur)', 'Courant batterie (valeur brute BMS)'],
+      es: ['Potencia de batería (valor bruto del BMS)', 'Potencia de batería (medida del inversor)', 'Corriente de batería (valor bruto del BMS)'],
+    } as const
+    for (const [lang, [bms, inverter, current]] of Object.entries(expected)) {
+      setLanguage(lang as keyof typeof expected)
+      expect(metricMeta('battery_bms_power_w').label).toBe(bms)
+      expect(metricMeta('bms_power_w').label).toBe(bms)
+      expect(metricMeta('battery_inverter_power_w').label).toBe(inverter)
+      expect(metricMeta('battery_bms_current_a').label).toBe(current)
+      expect(metricMeta('bms_current_a').label).toBe(current)
+      // Never confused with the inverter's own output power.
+      expect(metricMeta('battery_inverter_power_w').label).not.toBe(metricMeta('inverter_power_w').label)
+      expect(metricMeta('battery_bms_power_w').group).toBe('battery')
+    }
   })
 })

@@ -11,6 +11,12 @@ import {
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RedisService } from 'src/redis/redis.service';
 import { SolarKeys } from '../solar.keys';
+import {
+  applyBatterySourceToDevices,
+  BatterySourceSetting,
+  batterySourceOf,
+  INVERTER_SOURCE,
+} from './battery-source';
 
 /** How often the live state is read and a frame (snapshot or heartbeat) sent. */
 export const LIVE_TICK_MS = 1000;
@@ -62,6 +68,9 @@ export class SolarLiveService {
     const existing = this.sites.get(siteId);
     if (existing) return existing;
     let installations: string[] = [];
+    // The site's battery source, refreshed with the installation list: a
+    // changed setting reaches open streams within INSTALLATIONS_REFRESH_MS.
+    let battery: BatterySourceSetting = INVERTER_SOURCE;
     let fetchedAt = 0;
     const read = async (): Promise<Frame> => {
       const serverTime = () => new Date().toISOString();
@@ -73,6 +82,12 @@ export class SolarLiveService {
               select: { id: true },
             })
           ).map((i) => i.id);
+          battery = batterySourceOf(
+            await this.prisma.site.findUnique({
+              where: { id: siteId },
+              select: { batterySource: true, bmsPowerPositive: true },
+            }),
+          );
           fetchedAt = Date.now();
         }
         if (!this.redis.ready)
@@ -101,7 +116,10 @@ export class SolarLiveService {
             `${b.installationId}${b.kind}${b.externalId}`,
           ),
         );
-        return { devices, serverTime: serverTime() };
+        return {
+          devices: applyBatterySourceToDevices(devices, battery),
+          serverTime: serverTime(),
+        };
       } catch (e) {
         this.logger.warn(
           `Live state of site ${siteId} unavailable: ${e.message}`,

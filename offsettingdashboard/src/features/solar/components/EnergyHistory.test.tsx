@@ -269,3 +269,36 @@ describe('energy history view', () => {
     vi.doUnmock('../energyPdf')
   })
 })
+
+describe('battery data start (BMS source)', () => {
+  it('explains that battery energy before the BMS start is missing, in the site calendar', async () => {
+    const days = [
+      day('2026-10-19', { pvKwh: 20, loadKwh: 10, batteryCompleteness: 0 }),
+      day('2026-10-21', { pvKwh: 22, loadKwh: 11, batteryPositiveKwh: 9.5, batteryNegativeKwh: 8.1, batteryCompleteness: 1 }),
+    ]
+    stubApi(() => ({
+      body: {
+        data: history('30d', days, {
+          firstDataAt: '2026-09-29T10:00:00.000Z',
+          batterySource: { source: 'BMS', bmsPositive: 'DISCHARGING' },
+          batteryDataFrom: '2026-10-20T19:57:52.000Z',
+          sources: { device: 'SYSTEM', pv: 'pv_power_w', load: 'load_power_w', grid: 'grid_power_w', battery: 'battery_bms_power_w' },
+        }),
+      },
+    }))
+    mount()
+    const note = await screen.findByTestId('battery-data-notice')
+    expect(note.textContent).toMatch(/battery management system \(BMS\)/)
+    // 19:57 UTC = 21:57 in Berlin (still summer time on 20 Oct).
+    expect(note.textContent).toMatch(/20 October 2026/)
+    expect(note.textContent).toMatch(/21:57/)
+    expect(note.textContent).toMatch(/missing \(—\), not as zero/)
+  })
+
+  it('shows nothing for an inverter-sourced site', async () => {
+    stubApi(() => ({ body: { data: history('30d', [day('2026-10-21', { pvKwh: 22, batteryPositiveKwh: 9.5 })], { batterySource: { source: 'INVERTER' } }) } }))
+    mount()
+    await screen.findByTestId('energy-table')
+    expect(screen.queryByTestId('battery-data-notice')).toBeNull()
+  })
+})
