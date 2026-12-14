@@ -81,24 +81,29 @@ model CustomerMember {
 }
 
 model Site {
-  id            String         @id @default(auto()) @map("_id") @db.ObjectId
-  customerId    String         @db.ObjectId
-  customer      Customer       @relation(fields: [customerId], references: [id])
-  name          String
-  address       String?
-  country       String?
-  latitude      Float?
-  longitude     Float?
-  timezone      String?
+  id               String             @id @default(auto()) @map("_id") @db.ObjectId
+  customerId       String             @db.ObjectId
+  customer         Customer           @relation(fields: [customerId], references: [id])
+  name             String
+  address          String?
+  country          String?
+  latitude         Float?
+  longitude        Float?
+  timezone         String?
   // Battery power source for energy history, alerts, live values and charts.
   // Absent (every existing site) = INVERTER. Optional fields: existing
   // documents need no migration and are never rewritten.
   batterySource    EBatterySource?
   // Required with BMS: sign of the BMS power reading at this site.
   bmsPowerPositive EBatteryDirection?
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  installations Installation[]
+  // CO₂ estimate (design/CO2-TRACKING-DESIGN.md): ISO 3166-1 alpha-2 code and,
+  // where the country policy needs it, the grid region. Optional; `country`
+  // stays the free display text and is never auto-mapped to a code.
+  countryCode      String?
+  gridRegion       String?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+  installations    Installation[]
 
   @@index([customerId])
 }

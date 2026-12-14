@@ -23,8 +23,10 @@ try {
 const { PrismaClient } = require('@prisma/client');
 
 // A sensitive field name followed by a value that is not already redacted.
+// "code" only as a whole key (OAuth code), like the API's redaction: not
+// countryCode and other compound names.
 const SUSPECT =
-  '(pass(word|wd)?|pwd|secret|token|api[-_]?key|authori[sz]ation|cookie|credential|private[-_]?key|code)"?\\s*[:=]\\s*"?(?!\\[REDACTED\\])[^"\\s,}&]';
+  '(pass(word|wd)?|pwd|secret|token|api[-_]?key|authori[sz]ation|cookie|credential|private[-_]?key|(?<![a-z0-9])code|code[-_]?verifier)"?\\s*[:=]\\s*"?(?!\\[REDACTED\\])[^"\\s,}&]';
 
 (async () => {
   const [mode] = process.argv.slice(2);
