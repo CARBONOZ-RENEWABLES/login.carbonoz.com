@@ -53,6 +53,14 @@ const KNOWN: Record<string, Omit<MetricMeta, 'label'>> = {
   cell_temperature_min_c: { group: 'temperature' },
   load_power_non_essential_w: { group: 'power' },
   generator_power_w: { group: 'power' },
+  // Battery power as each device reports it (see the site's battery source):
+  // curated labels so the raw BMS reading and the inverter reading are never
+  // mistaken for the battery power the dashboard uses.
+  battery_bms_power_w: { group: 'battery' },
+  bms_power_w: { group: 'battery' },
+  battery_bms_current_a: { group: 'battery' },
+  bms_current_a: { group: 'battery' },
+  battery_inverter_power_w: { group: 'battery' },
 }
 
 const UNIT_SUFFIX = /_(kwh|wh|kw|w|mv|v|ma|ah|a|c|pct|percentage|percent|hz|s)$/

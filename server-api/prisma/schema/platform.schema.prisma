@@ -17,6 +17,21 @@ enum EInstallationKind {
   SOLARBMS
 }
 
+// Which reading is a site's battery power. INVERTER: the inverters' summed
+// battery power (+ = charging), the default and the behaviour before this
+// setting existed. BMS: the battery management system's own power reading,
+// converted to + = charging with the site's `bmsPowerPositive`.
+enum EBatterySource {
+  INVERTER
+  BMS
+}
+
+// What a positive raw power value means for a battery reading.
+enum EBatteryDirection {
+  CHARGING
+  DISCHARGING
+}
+
 enum EMachineCredentialType {
   // Keycloak client (client-credentials grant); only the clientId is stored here.
   KEYCLOAK_CLIENT
@@ -75,6 +90,12 @@ model Site {
   latitude      Float?
   longitude     Float?
   timezone      String?
+  // Battery power source for energy history, alerts, live values and charts.
+  // Absent (every existing site) = INVERTER. Optional fields: existing
+  // documents need no migration and are never rewritten.
+  batterySource    EBatterySource?
+  // Required with BMS: sign of the BMS power reading at this site.
+  bmsPowerPositive EBatteryDirection?
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   installations Installation[]
