@@ -55,6 +55,7 @@ export const baseAPI = createApi({
     'Admin-Solar',
     'Solar-Site',
     'Telegram',
+    'Admin-Co2',
   ] as const,
   endpoints: () => ({}),
 })

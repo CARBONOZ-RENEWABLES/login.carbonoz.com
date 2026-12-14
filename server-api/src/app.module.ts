@@ -27,6 +27,7 @@ import { MachineAuthModule } from './machine-auth/machine-auth.module';
 import { SolarModule } from './solar/solar.module';
 import { TelegramModule } from './telegram/telegram.module';
 import { TenancyModule } from './tenancy/tenancy.module';
+import { Co2Module } from './co2/co2.module';
 
 @Module({
   imports: [
@@ -56,6 +57,7 @@ import { TenancyModule } from './tenancy/tenancy.module';
     TenancyModule,
     SolarModule,
     TelegramModule,
+    Co2Module,
   ],
   controllers: [],
   providers: [

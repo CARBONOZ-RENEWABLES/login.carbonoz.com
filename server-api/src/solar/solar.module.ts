@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { Co2Module } from 'src/co2/co2.module';
 import { SolarAdminService } from './admin/solar-admin.service';
 import { SolarIngestService } from './ingest/solar-ingest.service';
 import { SolarStreamWorker } from './ingest/solar-stream.worker';
@@ -17,6 +18,7 @@ import {
 import { SolarStoreService } from './store/solar-store.service';
 
 @Module({
+  imports: [Co2Module],
   controllers: [SolarController, SolarIngestController, AdminSolarController],
   providers: [
     SolarIngestService,

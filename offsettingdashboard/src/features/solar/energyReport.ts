@@ -3,7 +3,7 @@
  * GET /solar/sites/:id/energy windows (30 days · 12 months · 10 years), merged
  * and trimmed client-side. Also the CSV export and period presets.
  */
-import type { EnergyBucket, EnergyHistory, EnergyRange } from './api'
+import type { Co2Factor, EnergyBucket, EnergyHistory, EnergyRange } from './api'
 import { EnergyRow, Resolution } from './energy'
 
 export type Group = Resolution // 'day' | 'month' | 'year'
@@ -127,18 +127,64 @@ export const rowState = (r: EnergyRow): 'no_data' | 'in_progress' | 'incomplete'
 
 const csvCell = (v: string) => (/[",;\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v)
 
+/** Fixed, machine-readable CO₂ column names (design section 9); values are estimates. */
+export const CO2_CSV_COLUMNS = [
+  'co2_avoided_kg_estimate',
+  'factor_value',
+  'factor_unit',
+  'factor_year',
+  'factor_country',
+  'factor_basis',
+  'factor_source',
+  // Beyond the design's list: CO₂ vs CO₂e, and why a total may cover fewer days.
+  'factor_gas',
+  'co2_carried_forward',
+  'co2_unavailable_days',
+  'co2_unavailable_reason',
+] as const
+
+/** CO₂ part of an export: the factors the rows refer to, the method line and the notes the card shows. */
+export interface Co2Export {
+  factors: Map<string, Co2Factor>
+  method: string
+  /** Carried-forward factors, partial periods, site calendar, certificates: the same notes as the card. */
+  notes?: string[]
+}
+
+/** CO₂ cells of a row: several factors of one bucket (e.g. a year) are joined with " | ". */
+export function co2Cells(r: EnergyRow, co2: Co2Export): string[] {
+  const fs = r.co2FactorIds.map((id) => co2.factors.get(id)).filter((f): f is Co2Factor => !!f)
+  const join = (pick: (f: Co2Factor) => string) => [...new Set(fs.map(pick))].join(' | ')
+  return [
+    r.co2Kg == null ? '' : r.co2Kg.toFixed(1),
+    join((f) => String(f.value)),
+    join((f) => f.unit),
+    join((f) => (f.month ? `${f.year}-${String(f.month).padStart(2, '0')}` : String(f.year))),
+    join((f) => f.countryCode + (f.gridRegion ? `/${f.gridRegion}` : '')),
+    join((f) => f.basis),
+    join((f) => [f.publisher, f.edition, f.sourceUrl].filter(Boolean).join(', ')),
+    join((f) => f.gas),
+    r.co2CarriedForward ? 'yes' : '',
+    r.co2UnavailableDays ? String(r.co2UnavailableDays) : '',
+    r.co2UnavailableDays ? r.co2Unavailable ?? '' : '',
+  ]
+}
+
 /**
  * CSV: ISO period keys and dot-decimal numbers (kWh, %) so any spreadsheet or
  * script reads it; empty cells where there was no reading (never 0).
  */
-export function toCsv(rows: EnergyRow[], headers: { period: string; columns: Record<ExportColumn, string>; completeness: string; state: string }, meta: string[] = []): string {
+export function toCsv(rows: EnergyRow[], headers: { period: string; columns: Record<ExportColumn, string>; completeness: string; state: string }, meta: string[] = [], co2?: Co2Export): string {
   const num = (v: number | null, d: number) => (v == null ? '' : v.toFixed(d))
   const lines = [
     ...meta.map((m) => `# ${m}`),
-    [headers.period, ...EXPORT_COLUMNS.map((c) => headers.columns[c]), headers.completeness, headers.state].map(csvCell).join(','),
+    [headers.period, ...EXPORT_COLUMNS.map((c) => headers.columns[c]), headers.completeness, headers.state, ...(co2 ? CO2_CSV_COLUMNS : [])].map(csvCell).join(','),
     ...rows.map((r) =>
-      [r.key, ...EXPORT_COLUMNS.map((c) => num(r[c], c === 'coverage' ? 1 : 3)), r.completeness == null ? '' : (r.completeness * 100).toFixed(1), rowState(r)].map(csvCell).join(','),
+      [r.key, ...EXPORT_COLUMNS.map((c) => num(r[c], c === 'coverage' ? 1 : 3)), r.completeness == null ? '' : (r.completeness * 100).toFixed(1), rowState(r), ...(co2 ? co2Cells(r, co2) : [])]
+        .map(csvCell)
+        .join(','),
     ),
+    ...(co2 ? [`# ${co2.method}`, ...(co2.notes ?? []).map((n) => `# ${n}`)] : []),
   ]
   // BOM: Excel opens UTF-8 (umlauts, accents) correctly.
   return '\ufeff' + lines.join('\r\n') + '\r\n'

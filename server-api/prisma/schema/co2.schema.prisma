@@ -1,0 +1,300 @@
+// Estimated CO₂ avoided (design: design/CO2-TRACKING-DESIGN.md).
+// Everything here is additive: existing documents need no migration.
+// No emission factor values are seeded in code; admins and the discovery
+// job create DRAFT records, and only factors verified by two different admins
+// with a confirmed licence are ever used.
+
+enum EEmissionBasis {
+  GRID_AVERAGE
+  MARGIN
+  NET_AVOIDANCE
+}
+
+enum EEmissionGas {
+  CO2
+  CO2E
+}
+
+// DRAFT: never used. VERIFIED: two distinct admins checked it against the source.
+enum EFactorStatus {
+  DRAFT
+  VERIFIED
+  REJECTED
+  WITHDRAWN
+}
+
+// As labelled by the publisher.
+enum EFactorDataStatus {
+  FINAL
+  PRELIMINARY
+  ESTIMATED
+  PROVISIONAL
+}
+
+// DERIVED = calculated by CarbonOz from published figures (D7).
+enum EFactorOrigin {
+  PUBLISHED
+  DERIVED
+}
+
+enum EPublisherKind {
+  GOVERNMENT
+  REGULATOR
+  INTERGOVERNMENTAL
+  UTILITY
+  NON_GOVERNMENTAL
+}
+
+enum EEmissionDenominator {
+  CONSUMPTION
+  GENERATION
+  DELIVERED
+}
+
+// One emission factor for one country (optionally one grid region), basis and
+// period. Never edited once verified: a correction is a new DRAFT that, when
+// verified, supersedes this record (supersededAt / supersededById), so earlier
+// reports stay reproducible.
+model EmissionFactor {
+  id                   String               @id @default(auto()) @map("_id") @db.ObjectId
+  countryCode          String // ISO 3166-1 alpha-2
+  gridRegion           String? // null = whole country
+  basis                EEmissionBasis
+  basisDetail          String?
+  gas                  EEmissionGas
+  includesUpstream     Boolean
+  denominator          EEmissionDenominator
+  year                 Int
+  month                Int? // 1–12, for monthly publications
+  value                Float // as published
+  unit                 String // g/kWh | kg/kWh | kg/MWh | t/MWh
+  gPerKwh              Float // normalised by the server
+  dataStatus           EFactorDataStatus
+  origin               EFactorOrigin
+  derivation           String? // required when DERIVED
+  publisher            String
+  publisherKind        EPublisherKind
+  title                String
+  edition              String?
+  sourceUrl            String
+  sourceLocator        String
+  publishedAt          DateTime?
+  retrievedAt          DateTime
+  licence              String
+  displayPermitted     Boolean              @default(false)
+  validUntil           DateTime?
+  status               EFactorStatus        @default(DRAFT)
+  createdBy            String // user id, or "discovery"
+  // Admins who edited the draft: like the creator, they may not verify it.
+  editors              String[]
+  // Bumped on every edit; a verification counts only for the revision it saw.
+  revision             Int                  @default(1)
+  createdAt            DateTime             @default(now())
+  verifiedAt           DateTime?
+  rejectedBy           String?
+  rejectedAt           DateTime?
+  withdrawnBy          String?
+  withdrawnAt          DateTime?
+  statusReason         String?
+  // A DRAFT correction names the factor it will supersede once verified.
+  correctsId           String?              @db.ObjectId
+  supersededAt         DateTime?
+  supersededById       String?              @db.ObjectId
+  note                 String?
+  // Provenance of drafts created by discovery.
+  importedFromSourceId String?              @db.ObjectId
+  importCheckId        String?              @db.ObjectId
+  importLocator        String?
+  importedValueRaw     String?
+
+  @@index([countryCode, gridRegion, basis, year, month])
+  @@index([status])
+}
+
+// One admin's check of one factor. Two distinct admins make it VERIFIED (D6).
+model EmissionFactorVerification {
+  id       String   @id @default(auto()) @map("_id") @db.ObjectId
+  factorId String   @db.ObjectId
+  adminId  String
+  checked  String
+  // Revision of the factor the admin checked.
+  revision Int      @default(1)
+  at       DateTime @default(now())
+
+  @@unique([factorId, adminId, revision])
+}
+
+enum EPolicyStatus {
+  DRAFT
+  ACTIVE
+  SUPERSEDED
+  REJECTED
+}
+
+// How CO₂ is estimated for sites in one country. At most one ACTIVE record per
+// country (enforced by the service); no ACTIVE record = unavailable. A change
+// is a new DRAFT that two distinct admins approve (D11).
+model EmissionCountryPolicy {
+  id                            String         @id @default(auto()) @map("_id") @db.ObjectId
+  countryCode                   String
+  basis                         EEmissionBasis
+  regionRequired                Boolean        @default(false)
+  regions                       String[]
+  maxCarryForwardYears          Int            @default(2)
+  allowEarlierYears             Boolean        @default(false) // D8
+  allowDerived                  Boolean        @default(false) // D7
+  allowedNonGovernmentalSources String[] // D9, publisher names, e.g. ["Ember"]
+  status                        EPolicyStatus  @default(DRAFT)
+  proposedBy                    String // user id, or "discovery"
+  proposalNote                  String?
+  createdAt                     DateTime       @default(now())
+  activatedAt                   DateTime?
+  supersededAt                  DateTime?
+  rejectedBy                    String?
+  rejectedAt                    DateTime?
+
+  @@index([countryCode, status])
+}
+
+model EmissionPolicyApproval {
+  id       String   @id @default(auto()) @map("_id") @db.ObjectId
+  policyId String   @db.ObjectId
+  adminId  String
+  at       DateTime @default(now())
+
+  @@unique([policyId, adminId])
+}
+
+// A period whose I-REC certificates were actually sold (D5, design 6a). Days
+// inside a verified, not withdrawn period get no CO₂ estimate.
+model CertificateSalePeriod {
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  siteId       String    @db.ObjectId
+  periodFrom   String // YYYY-MM-DD, first local day covered
+  periodTo     String // YYYY-MM-DD, last local day covered
+  registry     String
+  deviceRef    String
+  evidenceRef  String
+  evidenceFile String?
+  recordedBy   String
+  verifiedBy   String?
+  verifiedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  withdrawnBy  String?
+  withdrawnAt  DateTime?
+  // A verified period is withdrawn by two admins: the first one requests it.
+  withdrawRequestedBy     String?
+  withdrawRequestedAt     DateTime?
+  withdrawRequestedReason String?
+
+  @@index([siteId])
+}
+
+enum ESourceAccess {
+  DATASET
+  WATCH_ONLY
+}
+
+// An approved place the discovery job may look at. Disabled until its licence
+// and access terms were reviewed and two admins approved it (D12).
+model EmissionSource {
+  id                String         @id @default(auto()) @map("_id") @db.ObjectId
+  name              String
+  publisher         String
+  publisherKind     EPublisherKind
+  access            ESourceAccess
+  watchUrls         String[]
+  format            String? // csv | xlsx | json (DATASET)
+  mapping           Json? // DATASET column mapping, see co2/discovery/mapping.ts
+  countries         String[] // ISO-2; empty = any
+  licence           String
+  licenceReviewedBy String?
+  licenceReviewedAt DateTime?
+  licenceNote       String?
+  approvedBy        String[]
+  enabled           Boolean        @default(false)
+  checkEveryHours   Int            @default(24)
+  lastCheckedAt     DateTime?
+  lastChangedAt     DateTime?
+  lastOutcome       String?
+  lastError         String?
+  // Last material change (URL, mapping, format, …): older checks are not compared against.
+  configChangedAt   DateTime?
+  // Raised by every material change; reviews, approvals and enabling name the
+  // revision the admin looked at and apply only while it is still current.
+  revision          Int            @default(1)
+  createdBy         String
+  createdAt         DateTime       @default(now())
+}
+
+// One check of one URL of one source.
+model EmissionSourceCheck {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  sourceId      String   @db.ObjectId
+  url           String
+  checkedAt     DateTime @default(now())
+  httpStatus    Int?
+  etag          String?
+  lastModified  String?
+  sha256        String?
+  changed       Boolean  @default(false)
+  // unchanged | changed | drafts-created | task-created | blocked | error | disallowed
+  outcome       String
+  draftsCreated Int      @default(0)
+  note          String?
+
+  @@index([sourceId, url, checkedAt])
+}
+
+enum EEmissionTaskStatus {
+  OPEN
+  DONE
+  DISMISSED
+}
+
+// Work for an admin: a watched publication changed, a dataset row could not be
+// read, a source is blocked.
+model EmissionTask {
+  id          String              @id @default(auto()) @map("_id") @db.ObjectId
+  kind        String
+  sourceId    String?             @db.ObjectId
+  countryCode String?
+  title       String
+  detail      String?
+  url         String?
+  status      EEmissionTaskStatus @default(OPEN)
+  dedupeKey   String              @unique
+  createdAt   DateTime            @default(now())
+  closedBy    String?
+  closedAt    DateTime?
+  closeNote   String?
+}
+
+// In-app admin notification (also e-mailed to active admins when enabled, D13).
+model AdminNotification {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  kind      String
+  title     String
+  body      String
+  link      String?
+  dedupeKey String    @unique
+  readBy    String[]
+  emailedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([createdAt])
+}
+
+// Who changed what in the CO₂ data (factors, verifications, policies, sources,
+// sale periods, site country).
+model EmissionAuditEntry {
+  id       String   @id @default(auto()) @map("_id") @db.ObjectId
+  entity   String
+  entityId String
+  action   String
+  actorId  String
+  at       DateTime @default(now())
+  detail   Json?
+
+  @@index([entity, entityId])
+}

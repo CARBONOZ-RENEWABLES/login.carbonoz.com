@@ -4,7 +4,7 @@
  * values stay `null` all the way to the screen.
  */
 import { formatDate, formatNumber } from '../../i18n'
-import type { EnergyBucket, EnergyHistory } from './api'
+import type { Co2UnavailableReason, EnergyBucket, EnergyHistory } from './api'
 import { SOLAR_SIGN } from './model'
 
 export type Resolution = EnergyHistory['resolution']
@@ -33,6 +33,13 @@ export interface EnergyRow {
    */
   batteryIncomplete: boolean
   hasData: boolean
+  /** Estimated CO₂ avoided, kg (an estimate, never a measurement); null = none. */
+  co2Kg: number | null
+  co2FactorIds: string[]
+  co2CarriedForward: boolean
+  co2AppliedToEarlierYear: boolean
+  co2Unavailable: Co2UnavailableReason | null
+  co2UnavailableDays: number
 }
 
 /** Below this share of expected readings a bucket is marked incomplete. */
@@ -71,6 +78,12 @@ export function toRow(b: EnergyBucket, now = Date.now()): EnergyRow {
     incomplete: hasData && (b.partial || (b.completeness != null && b.completeness < COMPLETE_AT)),
     inProgress,
     hasData,
+    co2Kg: b.co2AvoidedKg ?? null,
+    co2FactorIds: b.co2FactorIds ?? [],
+    co2CarriedForward: !!b.co2CarriedForward,
+    co2AppliedToEarlierYear: !!b.co2AppliedToEarlierYear,
+    co2Unavailable: b.co2Unavailable ?? null,
+    co2UnavailableDays: b.co2UnavailableDays ?? 0,
   }
 }
 
@@ -87,6 +100,7 @@ export function totals(rows: EnergyRow[]) {
     gridImport: sum(rows.map((r) => r.gridImport)),
     batteryCharged: sum(rows.map((r) => r.batteryCharged)),
     batteryDischarged: sum(rows.map((r) => r.batteryDischarged)),
+    co2Kg: sum(rows.map((r) => r.co2Kg)),
   }
   // Coverage over the buckets that have both values, so a gap doesn't skew it.
   const both = rows.filter((r) => r.consumption != null && r.gridImport != null)

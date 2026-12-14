@@ -15,7 +15,13 @@ export interface PdfReport {
 }
 
 /** Characters outside the PDF core fonts (narrow/no-break spaces, true minus) → plain equivalents. */
-export const pdfText = (s: string) => s.replace(/[\u202f\u00a0]/g, ' ').replace(/\u2212/g, '-')
+export const pdfText = (s: string) =>
+  s
+    .replace(/[\u202f\u00a0]/g, ' ')
+    .replace(/\u2212/g, '-')
+    .replace(/\u2082/g, '2')
+    .replace(/\u2248/g, '~')
+    .replace(/[\u2018\u2019]/g, "'")
 
 export async function exportPdf(r: PdfReport) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])

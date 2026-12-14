@@ -1,5 +1,5 @@
 import { translate } from '../i18n'
-import { Activity, Building2, Cpu, Database, FileText, Gauge, House, Inbox, KeyRound, LayoutDashboard, MapPin, Settings, User, Users, type LucideIcon } from 'lucide-react'
+import { Activity, Building2, Cpu, Database, FileText, Gauge, House, Inbox, KeyRound, LayoutDashboard, Leaf, MapPin, Settings, User, Users, type LucideIcon } from 'lucide-react'
 
 export interface NavItem {
   /** Absolute route of the page. */
@@ -41,6 +41,7 @@ export const ADMIN_NAV: NavItem[] = [
   { to: '/admin/solar', label: 'Ingestion', section: 'SolarBMS', icon: Inbox, description: 'What each SolarBMS system sends, failures and reprocessing.' },
   { to: '/admin/solar/data', label: 'Devices & metrics', short: 'Data', section: 'SolarBMS', icon: Database, description: 'Devices, events and the metric catalogue per site.' },
   { to: '/admin/dashboard', label: 'Solar dashboard', short: 'Dashboard', section: 'SolarBMS', icon: LayoutDashboard, description: 'The customer Solar dashboard for any site.' },
+  { to: '/admin/co2', label: 'CO₂ factors', short: 'CO₂', section: 'Carbonoz', icon: Leaf, description: 'Emission factors, country policies, sources and coverage of the CO₂ estimate.' },
   { to: '/admin', label: 'Redex', section: 'Carbonoz', icon: FileText, description: 'Redex registration data submitted by users.' },
   { to: '/admin/users', label: 'Users', section: 'Carbonoz', icon: Users, description: 'Accounts, activation and access.' },
   { to: '/admin/logs', label: 'Logs', section: 'Carbonoz', icon: Activity, description: 'Errors, slow requests and security events.' },
