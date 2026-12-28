@@ -21,6 +21,12 @@ export interface IAppConfig {
   machineAuth?: MachineAuthConfig;
   solar?: SolarConfig;
   ingestBridge?: IngestBridgeConfig;
+  intelligence?: IntelligenceConfig;
+}
+
+export interface IntelligenceConfig {
+  /** Admin-only site-hour feature view and data-quality report (engine M1). */
+  featureViewEnabled: boolean;
 }
 
 export interface KeycloakConfig {

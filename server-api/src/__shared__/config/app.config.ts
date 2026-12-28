@@ -116,6 +116,12 @@ export function appConfig(): IAppConfig {
       consumer: process.env.INGEST_CONSUMER || '',
       claimIdleMs: +(process.env.INGEST_CLAIM_IDLE_MS || 60_000),
     },
+    // Learning Charging Engine, M1 (admin-only, read-only feature view and
+    // data-quality report). Off unless exactly "true".
+    intelligence: {
+      featureViewEnabled:
+        process.env.INTELLIGENCE_FEATURE_VIEW_ENABLED === 'true',
+    },
   };
 }
 
