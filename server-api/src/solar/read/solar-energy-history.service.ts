@@ -1,8 +1,19 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  Optional,
+} from '@nestjs/common';
 import { Prisma, Site } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { RedisService } from 'src/redis/redis.service';
+import {
+  Co2Context,
+  Co2EstimateService,
+  Co2Site,
+} from 'src/co2/co2-estimate.service';
+import { BucketCo2 } from 'src/co2/estimate';
 import { SolarKeys } from '../solar.keys';
 import {
   BATTERY_METRICS,
@@ -113,6 +124,9 @@ export interface EnergyBucket {
   batteryNegativeKwh: number | null;
 }
 
+/** Bucket with the CO₂ estimate fields (added when the CO₂ service is available). */
+export type EnergyBucketWithCo2 = EnergyBucket & Partial<BucketCo2>;
+
 const kwh = (wh: number, hours: number) =>
   hours > 0 ? Math.round(wh) / 1000 : null;
 
@@ -134,6 +148,8 @@ export class SolarEnergyHistoryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    // Optional so the energy history works (and is testable) without it.
+    @Optional() private readonly co2?: Co2EstimateService,
   ) {}
 
   /** Current invalidation marker of a site; null when Redis can't be asked (then nothing is cached). */
@@ -149,7 +165,8 @@ export class SolarEnergyHistoryService {
   /** `profileTimeZone`: the viewer's profile zone; it replaces the site's when valid. */
   async history(
     site: Pick<Site, 'id' | 'timezone'> &
-      Partial<Pick<Site, 'batterySource' | 'bmsPowerPositive'>>,
+      Partial<Pick<Site, 'batterySource' | 'bmsPowerPositive'>> &
+      Co2Site,
     range: EnergyRange,
     anchor?: string,
     now = new Date(),
@@ -188,14 +205,32 @@ export class SolarEnergyHistoryService {
           .filter((d) => d >= firstDay && d <= today)
       : [];
     const battery = batterySourceOf(site);
-    const [days, batteryFrom] = await Promise.all([
+    const [days, batteryFrom, co2] = await Promise.all([
       this.daysOf(site.id, tz, needed, now, battery),
       battery.source === 'BMS'
         ? this.batteryDataFrom(site.id, BATTERY_METRICS.SYSTEM.bms)
         : undefined,
+      this.co2Context(site),
     ]);
+    const co2Buckets: BucketCo2[] = [];
+    // CO₂ days follow the site's calendar (sale periods and factor years are
+    // site-local dates), so every viewer sees the same estimate. With another
+    // viewing zone, the bucket's dates are read as site-local days. Only
+    // sites with an estimate need them (no extra work or cache rows otherwise).
+    const siteTz = energyTimeZone(site.timezone, null).timezone;
+    const co2Days =
+      co2?.site.ok && this.co2 && siteTz !== tz
+        ? await this.siteDays(
+            site.id,
+            siteTz,
+            plan.buckets,
+            first?.ts,
+            now,
+            battery,
+          )
+        : days;
 
-    const buckets: EnergyBucket[] = plan.buckets.map((b) => {
+    const buckets: EnergyBucketWithCo2[] = plan.buckets.map((b) => {
       const sum = { ...EMPTY };
       for (const d of b.days) {
         const v = days.get(d);
@@ -234,6 +269,7 @@ export class SolarEnergyHistoryService {
         gridNegativeKwh: kwh(sum.gridNegativeWh, sum.gridHours),
         batteryPositiveKwh: kwh(sum.batteryPositiveWh, sum.batteryHours),
         batteryNegativeKwh: kwh(sum.batteryNegativeWh, sum.batteryHours),
+        ...this.co2Bucket(co2, b.days, co2Days, co2Buckets),
       };
     });
 
@@ -269,7 +305,58 @@ export class SolarEnergyHistoryService {
       }),
       method: 'hourly-average-power',
       buckets,
+      // Estimated CO₂ avoided (design/CO2-TRACKING-DESIGN.md): an estimate,
+      // never a measurement; absent when the CO₂ service is not available.
+      ...(co2 && this.co2 && { co2: this.co2.block(co2, co2Buckets, siteTz) }),
     };
+  }
+
+  /** Days of the buckets' dates in the site's own calendar (for CO₂ when the view uses another zone). */
+  private siteDays(
+    siteId: string,
+    siteTz: string,
+    buckets: { days: string[] }[],
+    first: Date | undefined,
+    now: Date,
+    battery: BatterySourceSetting,
+  ) {
+    const firstDay = first ? localDay(first, siteTz) : null;
+    const today = localDay(now, siteTz);
+    const needed = firstDay
+      ? buckets
+          .flatMap((b) => b.days)
+          .filter((d) => d >= firstDay && d <= today)
+      : [];
+    return this.daysOf(siteId, siteTz, needed, now, battery);
+  }
+
+  /** CO₂ context of the site; a failure leaves the energy history intact (no co2 block). */
+  private async co2Context(site: Co2Site): Promise<Co2Context | null> {
+    if (!this.co2) return null;
+    try {
+      return await this.co2.context(site);
+    } catch (e) {
+      this.logger.warn(`CO₂ estimate unavailable: ${(e as Error).message}`);
+      return null;
+    }
+  }
+
+  private co2Bucket(
+    ctx: Co2Context | null,
+    bucketDays: string[],
+    days: Map<string, DayValues>,
+    out: BucketCo2[],
+  ): Partial<BucketCo2> {
+    if (!ctx || !this.co2) return {};
+    const b = this.co2.bucket(
+      ctx,
+      bucketDays.map((day) => {
+        const v = days.get(day);
+        return { day, pvWh: v?.pvWh ?? 0, pvHours: v?.pvHours ?? 0 };
+      }),
+    );
+    out.push(b);
+    return b;
   }
 
   /**

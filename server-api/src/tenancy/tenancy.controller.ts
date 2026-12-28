@@ -59,6 +59,8 @@ import {
   queryString,
 } from 'src/__shared__/utils/query';
 import { combinedStatus, installationStatus } from './installation-status';
+import { countryCode as isoCountry, gridRegionOf } from 'src/co2/countries';
+import { Co2NotifyService } from 'src/co2/co2-notify.service';
 
 /** Fields of a machine credential that may leave the API (never secretHash). */
 const CREDENTIAL_FIELDS = {
@@ -158,7 +160,56 @@ export class AdminTenancyController {
     private readonly prisma: PrismaService,
     private readonly tenancy: TenancyService,
     private readonly machines: MachineAuthService,
+    private readonly co2Notify: Co2NotifyService,
   ) {}
+
+  /**
+   * CO₂ location of a site (design 6): an ISO alpha-2 code picked by an admin
+   * (never derived from the free-text `country`) and an optional grid region
+   * of that country. null clears; a cleared country clears the region too.
+   */
+  private co2Location(
+    dto: { countryCode?: string | null; gridRegion?: string | null },
+    current?: { countryCode: string | null; gridRegion: string | null },
+  ): { countryCode?: string | null; gridRegion?: string | null } {
+    if (dto.countryCode === undefined && dto.gridRegion === undefined)
+      return {};
+    let country = current?.countryCode ?? null;
+    const out: { countryCode?: string | null; gridRegion?: string | null } = {};
+    if (dto.countryCode !== undefined) {
+      if (dto.countryCode === null || dto.countryCode.trim() === '') {
+        return { countryCode: null, gridRegion: null };
+      }
+      country = isoCountry(dto.countryCode);
+      if (!country)
+        throw new BadRequestException(
+          'countryCode is not an ISO 3166-1 alpha-2 code',
+        );
+      out.countryCode = country;
+      // A new country invalidates a region of the old one.
+      if (
+        dto.gridRegion === undefined &&
+        current?.gridRegion &&
+        !current.gridRegion.startsWith(`${country}-`)
+      )
+        out.gridRegion = null;
+    }
+    if (dto.gridRegion !== undefined) {
+      if (dto.gridRegion === null || dto.gridRegion.trim() === '')
+        out.gridRegion = null;
+      else {
+        if (!country)
+          throw new BadRequestException('Set countryCode before gridRegion');
+        const region = gridRegionOf(country, dto.gridRegion);
+        if (!region)
+          throw new BadRequestException(
+            `gridRegion must look like "${country}-NAME"`,
+          );
+        out.gridRegion = region;
+      }
+    }
+    return out;
+  }
 
   private id(v: string, what: string) {
     if (!isObjectId(v)) throw new NotFoundException(`${what} not found`);
@@ -383,9 +434,14 @@ export class AdminTenancyController {
       where: { id: customerId },
     });
     if (!c) throw new NotFoundException('Customer not found');
+    const location = this.co2Location(dto);
+    const { name, address, country, latitude, longitude, timezone } = dto;
+    const rest = { name, address, country, latitude, longitude, timezone };
     return new GenericResponse(
       'site',
-      await this.prisma.site.create({ data: { ...dto, customerId } }),
+      await this.prisma.site.create({
+        data: { ...rest, ...location, customerId },
+      }),
     );
   }
 
@@ -403,9 +459,24 @@ export class AdminTenancyController {
   async updateSite(
     @Param('siteId') siteId: string,
     @Body() dto: UpdateSiteDto,
+    @GetUser() admin: User,
   ) {
     this.id(siteId, 'Site');
+    const current =
+      dto.countryCode !== undefined || dto.gridRegion !== undefined
+        ? await this.prisma.site.findUnique({
+            where: { id: siteId },
+            select: { countryCode: true, gridRegion: true },
+          })
+        : null;
+    if (
+      (dto.countryCode !== undefined || dto.gridRegion !== undefined) &&
+      !current
+    )
+      throw new NotFoundException('Site not found');
+    const location = this.co2Location(dto, current ?? undefined);
     const data = {
+      ...location,
       ...(dto.timezone !== undefined && { timezone: dto.timezone }),
       ...(dto.latitude !== undefined && { latitude: dto.latitude }),
       ...(dto.longitude !== undefined && { longitude: dto.longitude }),
@@ -421,6 +492,11 @@ export class AdminTenancyController {
       data,
     });
     if (!count) throw new NotFoundException('Site not found');
+    if (Object.keys(location).length)
+      await this.co2Notify.audit('Site', siteId, 'co2-location', admin.id, {
+        from: current,
+        to: location,
+      });
     return new GenericResponse(
       'site',
       await this.prisma.site.findUnique({ where: { id: siteId } }),

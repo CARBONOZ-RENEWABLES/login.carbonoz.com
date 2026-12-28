@@ -4,6 +4,7 @@ import Logs from '../components/admin/dashboard/logsM/logs'
 import AdminRedexInformation from '../components/admin/dashboard/redex/redex'
 import Users from '../components/admin/dashboard/users/users'
 import NotFound from '../components/notfound/notFound'
+import Co2Page from '../features/admin/pages/Co2Page'
 import CredentialsPage from '../features/admin/pages/CredentialsPage'
 import CustomerDetailPage from '../features/admin/pages/CustomerDetailPage'
 import CustomersPage from '../features/admin/pages/CustomersPage'
@@ -38,6 +39,7 @@ export const AdminDashboardRoutes: FC = (): ReactElement => {
           <Route path='/dashboard/:siteId?/:tab?' element={<SolarPage basePath='/admin/dashboard' />} />
           {/* Plan management (billing) is retired. */}
           <Route path='/plans' element={<Navigate to='/admin/overview' replace />} />
+          <Route path='/co2' element={<Co2Page />} />
           <Route path='/logs' element={<Logs />} />
           <Route path='/users' element={<Users />} />
           <Route path='*' element={<NotFound />} />

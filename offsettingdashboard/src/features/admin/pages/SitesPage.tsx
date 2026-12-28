@@ -8,6 +8,7 @@ import { ago, formatDate } from '../model'
 import { LiveBadge, Mono, Panel, QueryError, SearchInput } from '../ui'
 import { useDebounced } from '../hooks'
 import { CreateSiteDialog, SiteActions, SiteBatterySource, SiteLocation, SiteTimeZone } from './SiteParts'
+import { SiteCo2Location } from './SiteCo2Location'
 
 export default function SitesPage() {
   const [params, setParams] = useSearchParams()
@@ -74,6 +75,7 @@ export default function SitesPage() {
               { title: 'Time zone', key: 'tz', render: (_, s) => <SiteTimeZone site={s} /> },
               { title: 'Location', key: 'loc', render: (_, s) => <SiteLocation site={s} /> },
               { title: 'Battery', key: 'battery', render: (_, s) => <SiteBatterySource site={s} /> },
+              { title: 'CO₂ country', key: 'co2', render: (_, s) => <SiteCo2Location site={s} /> },
               { title: 'Installations', key: 'inst', align: 'right', render: (_, s) => s.installationCount },
               { title: 'Status', key: 'status', render: (_, s) => <LiveBadge status={s.status} /> },
               { title: 'Last SolarBMS reading', key: 'seen', render: (_, s) => <span title={formatDate(s.lastSeenAt)}>{ago(s.lastSeenAt)}</span> },

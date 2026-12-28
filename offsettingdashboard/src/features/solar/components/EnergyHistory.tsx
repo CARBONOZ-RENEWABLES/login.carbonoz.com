@@ -8,6 +8,7 @@ import { batteryDataNotice, bucketLabel, EnergyRow, formatKwh, formatPct, period
 import { GrafanaChart } from './GrafanaChart'
 import { COLORS, Series, SERIES_LABEL } from './energyStyle'
 import { EnergyTable } from './EnergyTable'
+import { Co2Estimate } from './Co2Estimate'
 
 /**
  * Energy history from the Carbonoz API: 30 days (daily), 1 year (monthly) and
@@ -98,7 +99,8 @@ export function EnergyHistory({ siteId, siteName }: { siteId: string; siteName?:
             </p>
           )}
           <Charts rows={rows} res={res} nav={{ earlier: () => go(data.previousAnchor), later: data.nextAnchor ? () => go(data.nextAnchor) : undefined }} />
-          <EnergyTable siteId={siteId} siteName={siteName ?? ''} timezone={data.timezone} timezoneLabel={tzLabel} chartRows={rows} chartRes={res} />
+          {data.co2 && <Co2Estimate co2={data.co2} rows={rows} res={res} viewTimezone={data.timezone} />}
+          <EnergyTable siteId={siteId} siteName={siteName ?? ''} timezone={data.timezone} timezoneLabel={tzLabel} chartRows={rows} chartRes={res} chartCo2={data.co2} />
           <p className='mt-2 text-[11.5px] leading-relaxed text-subtle'>{t('energy.method')}</p>
         </div>
       )}

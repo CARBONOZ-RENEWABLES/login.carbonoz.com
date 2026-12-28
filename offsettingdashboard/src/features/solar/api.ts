@@ -169,6 +169,68 @@ export interface EnergyBucket {
   gridNegativeKwh: number | null
   batteryPositiveKwh: number | null
   batteryNegativeKwh: number | null
+  /** Estimated CO₂ avoided (kg, 1 decimal): an estimate, never a measurement; null = none. Absent from older APIs. */
+  co2AvoidedKg?: number | null
+  co2FactorIds?: string[]
+  co2CarriedForward?: boolean
+  co2AppliedToEarlierYear?: boolean
+  /** Why days with PV readings got no estimate (most frequent reason). */
+  co2Unavailable?: Co2UnavailableReason | null
+  co2UnavailableDays?: number
+}
+
+export type Co2UnavailableReason = 'certificates-sold' | 'no-country' | 'no-policy' | 'no-region' | 'no-verified-factor' | 'no-factor-for-year'
+export type EmissionBasis = 'GRID_AVERAGE' | 'MARGIN' | 'NET_AVOIDANCE'
+export type EmissionGas = 'CO2' | 'CO2E'
+export type FactorDataStatus = 'FINAL' | 'PRELIMINARY' | 'ESTIMATED' | 'PROVISIONAL'
+
+/** An emission factor as shown to users: always with its country, year and source. */
+export interface Co2Factor {
+  id: string
+  countryCode: string
+  gridRegion: string | null
+  basis: EmissionBasis
+  basisDetail: string | null
+  gas: EmissionGas
+  includesUpstream: boolean
+  denominator: 'CONSUMPTION' | 'GENERATION' | 'DELIVERED'
+  year: number
+  month: number | null
+  value: number
+  unit: string
+  gPerKwh: number
+  dataStatus: FactorDataStatus
+  origin: 'PUBLISHED' | 'DERIVED'
+  derivation: string | null
+  publisher: string
+  publisherKind: 'GOVERNMENT' | 'REGULATOR' | 'INTERGOVERNMENTAL' | 'UTILITY' | 'NON_GOVERNMENTAL'
+  title: string
+  edition: string | null
+  sourceUrl: string
+  sourceLocator: string
+  licence: string
+}
+
+/** The CO₂ block of the energy history (design/CO2-TRACKING-DESIGN.md section 9). */
+export interface Co2Block {
+  estimate: true
+  /** The site can have estimates (country, policy and a verified factor); single days may still be unavailable. */
+  available: boolean
+  unavailableReason: Exclude<Co2UnavailableReason, 'certificates-sold' | 'no-factor-for-year'> | null
+  countryCode: string | null
+  gridRegion: string | null
+  basis: EmissionBasis | null
+  gas: EmissionGas | null
+  mixedGas: boolean
+  /** Factors of different publishers or methods are combined in this view. */
+  mixedMethod?: boolean
+  /** Calendar of the CO₂ days: always the site's. */
+  timezone?: string | null
+  method: string
+  /** Certificates may be issued for this generation: the CO₂ attribute then belongs to the buyer. */
+  certificateNote: boolean
+  hasValues: boolean
+  factors: Co2Factor[]
 }
 
 export interface EnergyHistory {
@@ -192,6 +254,8 @@ export interface EnergyHistory {
   batteryDataFrom?: string | null
   method: string
   buckets: EnergyBucket[]
+  /** Estimated CO₂ avoided; absent from older APIs. */
+  co2?: Co2Block
 }
 
 interface Envelope<T> {

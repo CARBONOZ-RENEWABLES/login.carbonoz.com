@@ -77,6 +77,23 @@ export class CreateSiteDto {
   @IsString()
   country?: string;
 
+  @ApiPropertyOptional({
+    example: 'DE',
+    description:
+      'ISO 3166-1 alpha-2 code used for the CO₂ estimate (selects the country emission factor). Never derived from `country`.',
+  })
+  @IsOptional()
+  @IsString()
+  countryCode?: string;
+
+  @ApiPropertyOptional({
+    example: 'MY-PENINSULAR',
+    description: 'Grid region, where the country policy needs one',
+  })
+  @IsOptional()
+  @IsString()
+  gridRegion?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()
@@ -141,6 +158,25 @@ export class UpdateSiteDto {
   @ValidateIf((_, v) => v !== undefined && v !== null)
   @IsEnum(EBatteryDirection)
   bmsPowerPositive?: EBatteryDirection | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 'DE',
+    description:
+      'ISO 3166-1 alpha-2 code for the CO₂ estimate; null clears it (and the grid region)',
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
+  @IsString()
+  countryCode?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    example: 'MY-PENINSULAR',
+    description: 'null clears it',
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
+  @IsString()
+  gridRegion?: string | null;
 }
 
 export class CreateInstallationDto {

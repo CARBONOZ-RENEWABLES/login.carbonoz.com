@@ -69,6 +69,10 @@ export interface SiteDetail {
   batterySource?: BatterySource | null
   /** With BMS: what a positive BMS power means at this site. */
   bmsPowerPositive?: BatteryDirection | null
+  /** ISO 3166-1 alpha-2: selects the CO₂ emission factors of this country (never another country's). */
+  countryCode?: string | null
+  /** Grid region where the country publishes regional factors, e.g. MY-SABAH. */
+  gridRegion?: string | null
   createdAt: string
   installations: InstallationLite[]
   status: SiteStatus

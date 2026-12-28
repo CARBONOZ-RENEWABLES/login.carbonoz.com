@@ -5,14 +5,18 @@ import { useEffect, useMemo, useState } from 'react'
 import { useDispatch } from 'react-redux'
 import Notify from '../../../components/common/notification/notification'
 import { Button, Card, cn, MenuItem, Popover, Segmented, Skeleton, StatusBadge } from '../../../design'
-import { formatDate, Language, useI18n, useT } from '../../../i18n'
+import { formatDate, formatNumber, Language, useI18n, useT } from '../../../i18n'
 import type { AppDispatch } from '../../../lib/redux/store'
-import { EnergyHistory, solarApi } from '../api'
+import { Co2Block, EnergyHistory, solarApi } from '../api'
+import { carriedForwardLines, factorPeriod, factorsById, factorSource, factorValue, mainUnavailableReason } from '../co2'
 import { bucketLabel, EnergyRow, formatKwh, formatPct, periodLabel, Resolution, toRow, totals } from '../energy'
-import { download, EXPORT_COLUMNS, ExportColumn, Group, mergeWindows, normalizePeriod, Period, PresetId, presets, slug, toCsv, todayIn, windowsFor } from '../energyReport'
+import { Co2Export, download, EXPORT_COLUMNS, ExportColumn, Group, mergeWindows, normalizePeriod, Period, PresetId, presets, slug, toCsv, todayIn, windowsFor } from '../energyReport'
 import { COLORS, SERIES_LABEL } from './energyStyle'
 
 type SortKey = 'key' | ExportColumn
+
+/** PDF CO₂ cells: always kg (the column header says so), marked as estimates. */
+const kgCell = (v: number | null) => (v == null ? '—' : `≈ ${formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`)
 
 /** Picker input formats per language (the table itself uses Intl). */
 const PICKER_FORMAT: Record<Language, Record<'date' | 'month' | 'year', string>> = {
@@ -61,7 +65,24 @@ function RowState({ r }: { r: EnergyRow }) {
  * (presets or dates) and a resolution, sort, and export CSV or PDF.
  */
 /** `timezone`: calendar of the buckets (viewer's profile zone, else the site's); `timezoneLabel` adds where it comes from. */
-export function EnergyTable({ siteId, siteName, timezone, timezoneLabel = timezone, chartRows, chartRes }: { siteId: string; siteName: string; timezone: string; timezoneLabel?: string; chartRows: EnergyRow[]; chartRes: Resolution }) {
+export function EnergyTable({
+  siteId,
+  siteName,
+  timezone,
+  timezoneLabel = timezone,
+  chartRows,
+  chartRes,
+  chartCo2,
+}: {
+  siteId: string
+  siteName: string
+  timezone: string
+  timezoneLabel?: string
+  chartRows: EnergyRow[]
+  chartRes: Resolution
+  /** CO₂ block of the chart's response: factors for exports in chart mode. */
+  chartCo2?: Co2Block
+}) {
   const { t, lang } = useI18n()
   const today = todayIn(timezone)
   const [custom, setCustom] = useState<{ group: Group; period: Period; preset?: PresetId } | null>(null)
@@ -118,9 +139,30 @@ export function EnergyTable({ siteId, siteName, timezone, timezoneLabel = timezo
   ]
   const filename = (ext: string) => `carbonoz-energy-${slug(siteName)}-${period?.from ?? ''}_${period?.to ?? ''}.${ext}`
   const chronological = [...rows]
+  // CO₂ estimate columns only when the site has estimates (design section 9).
+  const co2Responses = custom ? fetched.data ?? [] : [{ co2: chartCo2 }]
+  const co2Export: Co2Export | undefined = co2Responses.some((r) => r.co2?.available) ? co2ExportOf() : undefined
+  // The notes of the card, so CSV and PDF readers get the same caveats.
+  function co2ExportOf(): Co2Export {
+    const factors = factorsById(co2Responses)
+    const missing = mainUnavailableReason(chronological)
+    const siteZone = co2Responses.map((r) => r.co2?.timezone).find((z) => z && z !== timezone)
+    return {
+      factors,
+      method: t('energy.co2.method'),
+      notes: [
+        ...carriedForwardLines(chronological, factors).map((c) => t('energy.co2.carriedForward', c)),
+        ...(missing.days && missing.reason ? [t('energy.co2.partial', { count: missing.days, reason: t(`energy.co2.reason.${missing.reason}`) })] : []),
+        ...(chronological.some((r) => r.co2AppliedToEarlierYear) ? [t('energy.co2.earlierYear')] : []),
+        ...(co2Responses.some((r) => r.co2?.mixedMethod) ? [t('energy.co2.mixedMethod')] : []),
+        ...(siteZone ? [t('energy.co2.siteCalendar', { zone: siteZone })] : []),
+        ...(co2Responses.some((r) => r.co2?.certificateNote) ? [t('energy.co2.certificate')] : []),
+      ],
+    }
+  }
 
   const exportCsv = () => {
-    download(filename('csv'), toCsv(chronological, headers(), meta()), 'text/csv;charset=utf-8')
+    download(filename('csv'), toCsv(chronological, headers(), meta(), co2Export), 'text/csv;charset=utf-8')
   }
   const exportPdf = async () => {
     setExporting('pdf')
@@ -131,10 +173,18 @@ export function EnergyTable({ siteId, siteName, timezone, timezoneLabel = timezo
         filename: filename('pdf'),
         title: t('energy.table.reportTitle'),
         meta: meta(),
-        head: [h.period, ...COLUMNS.map((c) => h.columns[c.key])],
-        body: chronological.map((r) => [bucketLabel(r.key, res, 'long') + (r.inProgress ? ` (${t('energy.inProgressShort')})` : r.incomplete ? ` (${t('energy.incomplete')})` : ''), ...COLUMNS.map((c) => (c.pct ? formatPct(r[c.key]) : formatKwh(r[c.key], res)))]),
-        foot: [t('energy.table.total'), ...COLUMNS.map((c) => (c.pct ? formatPct(sum[c.key]) : formatKwh(sum[c.key], res)))],
-        note: t('energy.method'),
+        head: [h.period, ...COLUMNS.map((c) => h.columns[c.key]), ...(co2Export ? [`${t('energy.co2.column')} (kg)`] : [])],
+        body: chronological.map((r) => [bucketLabel(r.key, res, 'long') + (r.inProgress ? ` (${t('energy.inProgressShort')})` : r.incomplete ? ` (${t('energy.incomplete')})` : ''), ...COLUMNS.map((c) => (c.pct ? formatPct(r[c.key]) : formatKwh(r[c.key], res))), ...(co2Export ? [kgCell(r.co2Kg)] : [])]),
+        foot: [t('energy.table.total'), ...COLUMNS.map((c) => (c.pct ? formatPct(sum[c.key]) : formatKwh(sum[c.key], res))), ...(co2Export ? [kgCell(sum.co2Kg)] : [])],
+        note: co2Export
+          ? [
+              t('energy.method'),
+              // The factor first: the method sentence refers to it as "shown above".
+              ...[...co2Export.factors.values()].map((f) => `${t('energy.co2.factor')}: ${f.countryCode}${f.gridRegion ? `/${f.gridRegion}` : ''} ${factorPeriod(f)}: ${factorValue(f)} (${t(`energy.co2.status.${f.dataStatus}`)}), ${factorSource(f)}, ${f.sourceUrl}`),
+              co2Export.method,
+              ...(co2Export.notes ?? []),
+            ].join(' ')
+          : t('energy.method'),
         pageLabel: (p, n) => t('energy.table.page', { p, n }),
       })
     } catch {
