@@ -28,6 +28,7 @@ import { SolarModule } from './solar/solar.module';
 import { TelegramModule } from './telegram/telegram.module';
 import { TenancyModule } from './tenancy/tenancy.module';
 import { Co2Module } from './co2/co2.module';
+import { IntelligenceModule } from './intelligence/intelligence.module';
 
 @Module({
   imports: [
@@ -58,6 +59,7 @@ import { Co2Module } from './co2/co2.module';
     SolarModule,
     TelegramModule,
     Co2Module,
+    IntelligenceModule,
   ],
   controllers: [],
   providers: [
