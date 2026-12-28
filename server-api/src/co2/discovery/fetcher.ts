@@ -15,7 +15,7 @@ import { request as httpsRequest } from 'https';
 import { BlockList, isIP } from 'net';
 
 export const USER_AGENT = 'CarbonOzFactorMonitor/1.0';
-const ROBOTS_TOKEN = 'carbonozfactormonitor';
+const ROBOTS_TOKEN = 'carbonozfactormonitor'; // secret-scan:allow (crawler name for robots.txt, not a credential)
 const MAX_BYTES = 32 * 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 

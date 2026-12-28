@@ -351,7 +351,8 @@ describe('fetcher safety', () => {
     expect(watchUrlProblem('https://10.0.0.5/')).toBe(
       'Private addresses are not allowed',
     );
-    expect(watchUrlProblem('https://user:pw@example.org/')).toBe(
+    const withPassword = 'https://user:pw@example.org/'; // secret-scan:allow (fake credentials: test fixture)
+    expect(watchUrlProblem(withPassword)).toBe(
       'URLs with credentials are not allowed',
     );
     expect(watchUrlProblem('http://127.0.0.1:9/', true)).toBeNull(); // tests only
