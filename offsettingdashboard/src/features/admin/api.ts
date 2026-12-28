@@ -53,6 +53,9 @@ export interface InstallationLite {
   status: LiveStatus
 }
 
+export type BatterySource = 'INVERTER' | 'BMS'
+export type BatteryDirection = 'CHARGING' | 'DISCHARGING'
+
 export interface SiteDetail {
   id: string
   customerId: string
@@ -62,6 +65,10 @@ export interface SiteDetail {
   timezone?: string | null
   latitude?: number | null
   longitude?: number | null
+  /** Which reading is the battery power; absent/null = INVERTER (the default). */
+  batterySource?: BatterySource | null
+  /** With BMS: what a positive BMS power means at this site. */
+  bmsPowerPositive?: BatteryDirection | null
   createdAt: string
   installations: InstallationLite[]
   status: SiteStatus
@@ -275,6 +282,15 @@ const adminApi = baseAPI.injectEndpoints({
       invalidatesTags: (_r, _e, { siteId }) => [TENANCY, { type: 'Solar-Site', id: siteId }],
     }),
 
+    // The battery source changes energy history, live values, charts and alerts of that site: refetch its Solar data.
+    updateSiteBatterySource: b.mutation<
+      Envelope<SiteDetail>,
+      { siteId: string; batterySource: BatterySource | null; bmsPowerPositive?: BatteryDirection | null }
+    >({
+      query: ({ siteId, ...body }) => ({ url: `/admin/sites/${siteId}`, method: 'PATCH', body }),
+      invalidatesTags: (_r, _e, { siteId }) => [TENANCY, { type: 'Solar-Site', id: siteId }, { type: 'Solar-Site', id: 'LIST' }],
+    }),
+
     // ── Installations and machine credentials ──────────────────────────────
     getAdminInstallations: b.query<Envelope<InstallationRow[]>, { q?: string; siteId?: string; customerId?: string }>({
       query: (q) => ({ url: '/admin/installations', params: params(q) }),
@@ -349,7 +365,7 @@ export const {
   useRemoveMemberMutation,
   useGetAdminSitesQuery,
   useCreateSiteMutation,
-  useUpdateSiteTimeZoneMutation, useUpdateSiteLocationMutation,
+  useUpdateSiteTimeZoneMutation, useUpdateSiteLocationMutation, useUpdateSiteBatterySourceMutation,
   useGetAdminInstallationsQuery,
   useCreateInstallationMutation,
   useUpdateInstallationMutation,

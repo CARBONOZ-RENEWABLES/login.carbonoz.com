@@ -125,3 +125,31 @@ export function parseLatLon(text: string): { latitude: number; longitude: number
   const longitude = Number(m[2])
   return Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180 ? { latitude, longitude } : null
 }
+
+// ── Battery source of a site ─────────────────────────────────────────────────
+
+/** One choice in the admin dialog: the inverter sum (default) or the BMS with its sign. */
+export type BatterySourceChoice = 'INVERTER' | 'BMS:DISCHARGING' | 'BMS:CHARGING'
+
+export const BATTERY_SOURCE_CHOICES: { value: BatterySourceChoice; label: string; hint: string }[] = [
+  { value: 'INVERTER', label: 'Inverter (default)', hint: 'Summed battery power of the inverters. Used by every site unless changed.' },
+  {
+    value: 'BMS:DISCHARGING',
+    label: 'BMS, positive = discharging',
+    hint: 'The battery management system’s own reading, where a positive value means the battery discharges.',
+  },
+  { value: 'BMS:CHARGING', label: 'BMS, positive = charging', hint: 'The battery management system’s own reading, where a positive value means the battery charges.' },
+]
+
+/** The site's current choice; anything incomplete counts as the default, like on the server. */
+export function batterySourceChoice(site: { batterySource?: string | null; bmsPowerPositive?: string | null }): BatterySourceChoice {
+  if (site.batterySource === 'BMS' && site.bmsPowerPositive === 'DISCHARGING') return 'BMS:DISCHARGING'
+  if (site.batterySource === 'BMS' && site.bmsPowerPositive === 'CHARGING') return 'BMS:CHARGING'
+  return 'INVERTER'
+}
+
+/** PATCH body of a choice: INVERTER clears both fields (back to the default). */
+export function batterySourceBody(choice: BatterySourceChoice): { batterySource: 'BMS' | null; bmsPowerPositive: 'CHARGING' | 'DISCHARGING' | null } {
+  if (choice === 'INVERTER') return { batterySource: null, bmsPowerPositive: null }
+  return { batterySource: 'BMS', bmsPowerPositive: choice === 'BMS:CHARGING' ? 'CHARGING' : 'DISCHARGING' }
+}

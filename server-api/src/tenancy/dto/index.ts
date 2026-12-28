@@ -1,5 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  EBatteryDirection,
+  EBatterySource,
   ECustomerRole,
   ECustomerType,
   EInstallationKind,
@@ -98,7 +100,7 @@ export class CreateSiteDto {
   timezone: string;
 }
 
-/** Time zone and location (weather and solar forecast) are editable after creation. */
+/** Time zone, location (weather and solar forecast) and battery source are editable after creation. */
 export class UpdateSiteDto {
   @ApiPropertyOptional({ example: 'Africa/Kigali' })
   // Left out = unchanged; null or invalid = 400 (a site always has a zone).
@@ -119,6 +121,26 @@ export class UpdateSiteDto {
   @Min(-180)
   @Max(180)
   longitude?: number | null;
+
+  @ApiPropertyOptional({
+    enum: EBatterySource,
+    nullable: true,
+    description:
+      'Which reading is the battery power (energy history, alerts, live values, charts). ' +
+      'INVERTER or null = the default (inverter sum). BMS needs bmsPowerPositive.',
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
+  @IsEnum(EBatterySource)
+  batterySource?: EBatterySource | null;
+
+  @ApiPropertyOptional({
+    enum: EBatteryDirection,
+    description:
+      'With BMS: what a positive BMS power means at this site (measured, e.g. against the state of charge).',
+  })
+  @ValidateIf((_, v) => v !== undefined && v !== null)
+  @IsEnum(EBatteryDirection)
+  bmsPowerPositive?: EBatteryDirection | null;
 }
 
 export class CreateInstallationDto {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setLanguage } from '../../i18n'
 import type { EnergyBucket } from './api'
-import { bucketLabel, formatKwh, formatPct, pvCoverage, toRow, totals } from './energy'
+import { batteryDataNotice, bucketLabel, formatKwh, formatPct, pvCoverage, toRow, totals } from './energy'
 
 afterEach(() => setLanguage('en'))
 
@@ -74,5 +74,49 @@ describe('localized energy labels', () => {
     expect(formatKwh(41.289, 'day')).toBe('41.289 kWh')
     expect(formatKwh(null)).toBe('—')
     expect(bucketLabel('2026', 'year')).toBe('2026')
+  })
+})
+
+describe('battery data completeness (F2)', () => {
+  it('flags a bucket whose battery readings cover less than the others', () => {
+    const before = toRow(bucket({ batteryCompleteness: 0, batteryPositiveKwh: null, batteryNegativeKwh: null }), NOW)
+    expect(before).toMatchObject({ batteryIncomplete: true, batteryCompleteness: 0, incomplete: false, batteryCharged: null })
+    const partly = toRow(bucket({ key: '2026-10', completeness: 1, batteryCompleteness: 0.362 }), NOW)
+    expect(partly.batteryIncomplete).toBe(true)
+    // Battery as complete as the rest, or an older API without the field: no extra flag.
+    expect(toRow(bucket({ completeness: 0.5, batteryCompleteness: 0.5 }), NOW).batteryIncomplete).toBe(false)
+    expect(toRow(bucket({ batteryCompleteness: 0.99 }), NOW).batteryIncomplete).toBe(false)
+    expect(toRow(bucket(), NOW)).toMatchObject({ batteryIncomplete: false, batteryCompleteness: null })
+  })
+
+  it('totals leave out missing battery days instead of counting them as zero', () => {
+    const rows = [
+      toRow(bucket({ key: '2026-10-19', batteryPositiveKwh: null, batteryNegativeKwh: null, batteryCompleteness: 0 }), NOW),
+      toRow(bucket({ key: '2026-10-21', batteryPositiveKwh: 5, batteryNegativeKwh: 3, batteryCompleteness: 1 }), NOW),
+    ]
+    expect(totals(rows)).toMatchObject({ batteryCharged: 5, batteryDischarged: 3 })
+  })
+
+  const shown = (first: string, last: string) => ({
+    firstDataAt: '2026-09-29T10:00:00.000Z',
+    buckets: [
+      { start: `${first}T00:00:00.000Z`, end: `${first}T23:59:59.000Z` },
+      { start: `${last}T00:00:00.000Z`, end: `${last}T23:59:59.000Z` },
+    ],
+  })
+  const BMS = { source: 'BMS', bmsPositive: 'DISCHARGING' } as const
+
+  it('points out the BMS start only when the shown period has readings from before it', () => {
+    const from = '2026-10-20T19:57:52.000Z'
+    expect(batteryDataNotice({ ...shown('2026-10-01', '2026-10-31'), batterySource: BMS, batteryDataFrom: from })).toEqual({ kind: 'from', at: from })
+    // Entirely after the start: nothing to point out.
+    expect(batteryDataNotice({ ...shown('2026-11-01', '2026-11-30'), batterySource: BMS, batteryDataFrom: from })).toBeNull()
+    // Entirely before the first reading: nothing shown, nothing to explain.
+    expect(batteryDataNotice({ ...shown('2026-08-01', '2026-08-31'), batterySource: BMS, batteryDataFrom: from })).toBeNull()
+    // No BMS reading yet.
+    expect(batteryDataNotice({ ...shown('2026-10-01', '2026-10-31'), batterySource: BMS, batteryDataFrom: null })).toEqual({ kind: 'none' })
+    // Inverter source / older API: never.
+    expect(batteryDataNotice({ ...shown('2026-10-01', '2026-10-31'), batterySource: { source: 'INVERTER' } })).toBeNull()
+    expect(batteryDataNotice(shown('2026-10-01', '2026-10-31'))).toBeNull()
   })
 })

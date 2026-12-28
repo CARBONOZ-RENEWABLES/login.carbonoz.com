@@ -5,6 +5,14 @@ import { PrismaService } from 'src/prisma/prisma.service';
 import { RedisService } from 'src/redis/redis.service';
 import { SolarKeys } from '../solar.keys';
 import {
+  BATTERY_METRICS,
+  BatterySourceSetting,
+  batteryPowerExpr,
+  batterySourceKey,
+  batterySourceOf,
+  INVERTER_SOURCE,
+} from './battery-source';
+import {
   addDays,
   EnergyRange,
   energyTimeZone,
@@ -36,9 +44,20 @@ export const ENERGY_SOURCES = {
  */
 export const ENERGY_METHOD = 2;
 
+/**
+ * Battery source of a cached day (see battery-source.ts). Days cached before
+ * the setting existed carry none and were computed from the inverter value.
+ */
+const cachedBatteryKey = (v: { battery?: unknown }) =>
+  typeof v.battery === 'string' ? v.battery : batterySourceKey(INVERTER_SOURCE);
+
 /** A day is final (cached) once it ended this long ago; the Pi may still backfill before that. */
 const SETTLE_MS = 48 * 3600_000;
 const HOUR_MS = 3600_000;
+/** How long the start of a site's BMS readings is remembered (backfill drops it earlier). */
+const BATTERY_FROM_TTL_S = 24 * 3600;
+/** …and the fact that there is none yet. */
+const BATTERY_FROM_NONE_TTL_S = 15 * 60;
 
 /** Per local day: Wh by signed part, and installation-hours with readings. */
 interface DayValues {
@@ -77,6 +96,12 @@ export interface EnergyBucket {
   expectedHours: number;
   /** Share of expected installation-hours with readings (0–1); null without any expectation. */
   completeness: number | null;
+  /**
+   * The same share for the battery power alone. Lower than `completeness`
+   * when the selected battery reading started later (a BMS value stored only
+   * from some date) or is missing in hours other metrics have.
+   */
+  batteryCompleteness: number | null;
   /** kWh; null = no reading of that metric in the bucket (not zero). */
   pvKwh: number | null;
   loadKwh: number | null;
@@ -123,7 +148,8 @@ export class SolarEnergyHistoryService {
 
   /** `profileTimeZone`: the viewer's profile zone; it replaces the site's when valid. */
   async history(
-    site: Pick<Site, 'id' | 'timezone'>,
+    site: Pick<Site, 'id' | 'timezone'> &
+      Partial<Pick<Site, 'batterySource' | 'bmsPowerPositive'>>,
     range: EnergyRange,
     anchor?: string,
     now = new Date(),
@@ -161,7 +187,13 @@ export class SolarEnergyHistoryService {
           .flatMap((b) => b.days)
           .filter((d) => d >= firstDay && d <= today)
       : [];
-    const days = await this.daysOf(site.id, tz, needed, now);
+    const battery = batterySourceOf(site);
+    const [days, batteryFrom] = await Promise.all([
+      this.daysOf(site.id, tz, needed, now, battery),
+      battery.source === 'BMS'
+        ? this.batteryDataFrom(site.id, BATTERY_METRICS.SYSTEM.bms)
+        : undefined,
+    ]);
 
     const buckets: EnergyBucket[] = plan.buckets.map((b) => {
       const sum = { ...EMPTY };
@@ -178,6 +210,14 @@ export class SolarEnergyHistoryService {
         sum.gridHours,
         sum.batteryHours,
       );
+      const share = (hours: number) =>
+        expectedHours > 0 && installations > 0
+          ? Math.min(
+              1,
+              Math.round((hours / (expectedHours * installations)) * 1000) /
+                1000,
+            )
+          : null;
       return {
         key: b.key,
         start: b.start.toISOString(),
@@ -186,15 +226,8 @@ export class SolarEnergyHistoryService {
           b.end.getTime() > now.getTime() ||
           (!!first && b.start.getTime() < first.ts.getTime()),
         expectedHours: Math.round(expectedHours * 100) / 100,
-        completeness:
-          expectedHours > 0 && installations > 0
-            ? Math.min(
-                1,
-                Math.round(
-                  (maxHours / (expectedHours * installations)) * 1000,
-                ) / 1000,
-              )
-            : null,
+        completeness: share(maxHours),
+        batteryCompleteness: share(sum.batteryHours),
         pvKwh: kwh(sum.pvWh, sum.pvHours),
         loadKwh: kwh(sum.loadWh, sum.loadHours),
         gridPositiveKwh: kwh(sum.gridPositiveWh, sum.gridHours),
@@ -217,10 +250,76 @@ export class SolarEnergyHistoryService {
       nextAnchor: plan.nextAnchor,
       firstDataAt: first?.ts.toISOString() ?? null,
       installations,
-      sources: ENERGY_SOURCES,
+      // `battery`: the stored metric the battery energy comes from (the BMS
+      // reading when the site uses it; converted to + = charging).
+      sources: {
+        ...ENERGY_SOURCES,
+        battery:
+          battery.source === 'BMS'
+            ? BATTERY_METRICS.SYSTEM.bms
+            : ENERGY_SOURCES.battery,
+      },
+      batterySource: battery,
+      // BMS source only: when the BMS reading starts (null = not yet). Battery
+      // energy before it is missing, never taken from the inverters; see the
+      // buckets' `batteryCompleteness`. Inverter-sourced battery data starts
+      // with the readings (`firstDataAt`).
+      ...(batteryFrom !== undefined && {
+        batteryDataFrom: batteryFrom?.toISOString() ?? null,
+      }),
       method: 'hourly-average-power',
       buckets,
     };
+  }
+
+  /**
+   * First SYSTEM reading of the site that carries `metric`. Remembered in
+   * Redis; `invalidate()` forgets it when older readings arrive. Errors and
+   * timeouts give null (unknown) rather than failing the history.
+   */
+  private async batteryDataFrom(
+    siteId: string,
+    metric: string,
+  ): Promise<Date | null> {
+    const key = SolarKeys.batteryFrom(siteId, metric);
+    if (this.redis.ready) {
+      const v = await this.redis.get(key).catch(() => null);
+      if (v === 'none') return null;
+      if (v && !Number.isNaN(Date.parse(v))) return new Date(v);
+    }
+    try {
+      const rows = (await this.prisma.solarSample.aggregateRaw({
+        pipeline: [
+          {
+            $match: {
+              siteId: { $oid: siteId },
+              deviceKind: ENERGY_SOURCES.device,
+              [`metrics.${metric}`]: { $type: 'number' },
+            },
+          },
+          { $sort: { ts: 1 } },
+          { $limit: 1 },
+          { $project: { _id: 0, ts: 1 } },
+        ],
+        options: { maxTimeMS: 10_000 },
+      })) as unknown as Array<{ ts: { $date: string } | string }>;
+      const raw = rows[0]?.ts;
+      const ts = raw
+        ? new Date(typeof raw === 'string' ? raw : raw.$date)
+        : null;
+      if (this.redis.ready)
+        await this.redis
+          .set(
+            key,
+            ts ? ts.toISOString() : 'none',
+            ts ? BATTERY_FROM_TTL_S : BATTERY_FROM_NONE_TTL_S,
+          )
+          .catch(() => undefined);
+      return ts;
+    } catch (e) {
+      this.logger.debug(`Battery data start unknown: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   /** Values of the given local days: settled ones from the cache, the rest computed. */
@@ -229,9 +328,11 @@ export class SolarEnergyHistoryService {
     tz: string,
     needed: string[],
     now: Date,
+    battery: BatterySourceSetting = INVERTER_SOURCE,
   ): Promise<Map<string, DayValues>> {
     const out = new Map<string, DayValues>();
     if (!needed.length) return out;
+    const batteryKey = batterySourceKey(battery);
     const cached = await this.prisma.solarEnergyDay.findMany({
       where: {
         siteId,
@@ -240,14 +341,21 @@ export class SolarEnergyHistoryService {
       },
       select: { day: true, values: true },
     });
-    // Days cached by another calculation method are recomputed (below) and
-    // their cached values replaced; the readings themselves are only read.
+    // Days cached by another calculation method, or from another battery
+    // source (the site's setting changed), are recomputed (below) and their
+    // cached values replaced; the readings themselves are only read.
     const stale = new Set<string>();
     for (const c of cached) {
-      const { method, ...v } = (c.values ?? {}) as unknown as DayValues & {
+      const { method, battery, ...v } = (c.values ??
+        {}) as unknown as DayValues & {
         method?: number;
+        battery?: unknown;
       };
-      if (method === ENERGY_METHOD) out.set(c.day, { ...EMPTY, ...v });
+      if (
+        method === ENERGY_METHOD &&
+        cachedBatteryKey({ battery }) === batteryKey
+      )
+        out.set(c.day, { ...EMPTY, ...v });
       else stale.add(c.day);
     }
 
@@ -257,7 +365,7 @@ export class SolarEnergyHistoryService {
     const recompute = needed.filter((d) => stale.has(d) || !out.has(d));
     if (!recompute.length) return out;
     const markBefore = await this.dirtyMark(siteId);
-    const computed = await this.compute(siteId, tz, recompute);
+    const computed = await this.compute(siteId, tz, recompute, battery);
     const settleBefore = now.getTime() - SETTLE_MS;
     const settled: Prisma.SolarEnergyDayCreateManyInput[] = [];
     for (const d of recompute) {
@@ -272,6 +380,7 @@ export class SolarEnergyHistoryService {
           values: {
             ...v,
             method: ENERGY_METHOD,
+            battery: batteryKey,
           } as unknown as Prisma.InputJsonValue,
         });
     }
@@ -314,6 +423,7 @@ export class SolarEnergyHistoryService {
     siteId: string,
     tz: string,
     days: string[],
+    battery: BatterySourceSetting,
   ): Promise<Map<string, DayValues>> {
     const runs: string[][] = [];
     for (const d of days) {
@@ -326,7 +436,7 @@ export class SolarEnergyHistoryService {
       const from = localMidnight(run[0], tz);
       const to = localMidnight(addDays(run[run.length - 1], 1), tz);
       const rows = (await this.prisma.solarSample.aggregateRaw({
-        pipeline: energyDayPipeline(siteId, tz, from, to),
+        pipeline: energyDayPipeline(siteId, tz, from, to, battery),
         options: { maxTimeMS: 30_000 },
       })) as unknown as Array<{ _id: string } & DayValues>;
       for (const { _id, ...v } of rows) out.set(_id, { ...EMPTY, ...v });
@@ -346,6 +456,10 @@ export class SolarEnergyHistoryService {
         randomBytes(8).toString('hex'),
         7 * 24 * 3600,
       )
+      .catch(() => undefined);
+    // Older readings may move the start of the BMS reading earlier.
+    await this.redis
+      .del(SolarKeys.batteryFrom(siteId, BATTERY_METRICS.SYSTEM.bms))
       .catch(() => undefined);
     await this.prisma.solarEnergyDay.deleteMany({
       where: {
@@ -372,12 +486,17 @@ export class SolarEnergyHistoryService {
  * $avg ignores readings without the metric, so a missing value is never 0,
  * and repeated or duplicated readings don't inflate the result. Hours without
  * readings add nothing (see `completeness`).
+ *
+ * `battery`: the site's battery source. INVERTER (default) reads
+ * `battery_power_w` exactly as before; BMS reads the BMS reading converted to
+ * + = charging, and a reading without it counts as missing battery data.
  */
 export function energyDayPipeline(
   siteId: string,
   tz: string,
   from: Date,
   to: Date,
+  battery: BatterySourceSetting = INVERTER_SOURCE,
 ): Prisma.InputJsonObject[] {
   const num = (f: string) => ({ $isNumber: f });
   const part = (f: string, sign: 1 | -1) => ({
@@ -418,7 +537,7 @@ export function energyDayPipeline(
         pv: `$metrics.${ENERGY_SOURCES.pv}`,
         load: `$metrics.${ENERGY_SOURCES.load}`,
         grid: `$metrics.${ENERGY_SOURCES.grid}`,
-        bat: `$metrics.${ENERGY_SOURCES.battery}`,
+        bat: batteryPowerExpr(battery) as Prisma.InputJsonValue,
       },
     },
     {

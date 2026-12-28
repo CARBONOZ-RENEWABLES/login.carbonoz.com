@@ -1,11 +1,11 @@
 import { Select } from 'antd'
-import { Globe2, MapPin } from 'lucide-react'
+import { BatteryCharging, Globe2, MapPin } from 'lucide-react'
 import { FormEvent, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Notify from '../../../components/common/notification/notification'
 import { Button, Dialog, inputClass, LinkButton, StatusBadge } from '../../../design'
-import { SiteRow, useCreateSiteMutation, useGetAdminCustomersQuery, useUpdateSiteLocationMutation, useUpdateSiteTimeZoneMutation } from '../api'
-import { apiError, knownTimeZone, parseLatLon, timeZoneOptions, utcOffset } from '../model'
+import { SiteRow, useCreateSiteMutation, useGetAdminCustomersQuery, useUpdateSiteBatterySourceMutation, useUpdateSiteLocationMutation, useUpdateSiteTimeZoneMutation } from '../api'
+import { apiError, BATTERY_SOURCE_CHOICES, BatterySourceChoice, batterySourceBody, batterySourceChoice, knownTimeZone, parseLatLon, timeZoneOptions, utcOffset } from '../model'
 import { FormField, Mono } from '../ui'
 
 const TZ_HINT = 'IANA name. Calendar of this site’s energy history (DST included) for viewers without a Customer Timezone in their profile.'
@@ -159,6 +159,72 @@ function EditLocationDialog({ site, onClose }: { site: Pick<SiteRow, 'id' | 'nam
         </FormField>
         {!!text.trim() && !parsed && <p className='text-[12px] text-danger'>Enter two numbers: latitude (−90…90), longitude (−180…180).</p>}
         <p className='rounded-lg border border-line bg-panel-2 px-3 py-2.5 text-[12px] text-fg-2'>Used for the weather and the solar forecast of this site. The coordinates are sent to the weather service (Open-Meteo), nothing else.</p>
+      </form>
+    </Dialog>
+  )
+}
+
+type BatterySite = Pick<SiteRow, 'id' | 'name' | 'batterySource' | 'bmsPowerPositive'>
+
+/** Which reading is the site's battery power (energy history, live values, charts, alerts), with an edit action. */
+export function SiteBatterySource({ site }: { site: BatterySite }) {
+  const [editing, setEditing] = useState(false)
+  const choice = batterySourceChoice(site)
+  const label = BATTERY_SOURCE_CHOICES.find((c) => c.value === choice)!.label
+  return (
+    <div className='flex min-w-[150px] flex-col items-start gap-0.5' data-testid={`site-battery-${site.id}`}>
+      {choice === 'INVERTER' ? <span className='text-fg-2'>{label}</span> : <StatusBadge tone='info'>{label}</StatusBadge>}
+      <LinkButton onClick={() => setEditing(true)}>Change</LinkButton>
+      {editing && <EditBatterySourceDialog site={site} onClose={() => setEditing(false)} />}
+    </div>
+  )
+}
+
+function EditBatterySourceDialog({ site, onClose }: { site: BatterySite; onClose: () => void }) {
+  const current = batterySourceChoice(site)
+  const [choice, setChoice] = useState<BatterySourceChoice>(current)
+  const [update, { isLoading }] = useUpdateSiteBatterySourceMutation()
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    try {
+      await update({ siteId: site.id, ...batterySourceBody(choice) }).unwrap()
+      Notify({ message: 'Battery source saved', description: `${site.name}: ${BATTERY_SOURCE_CHOICES.find((c) => c.value === choice)!.label}.` })
+      onClose()
+    } catch (err) {
+      Notify({ type: 'error', message: 'Battery source not saved', description: apiError(err) })
+    }
+  }
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title='Battery power source'
+      description={site.name}
+      footer={
+        <>
+          <Button variant='ghost' onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant='primary' type='submit' form='edit-battery-source' loading={isLoading} disabled={choice === current}>
+            <BatteryCharging size={15} /> Save
+          </Button>
+        </>
+      }
+    >
+      <form id='edit-battery-source' onSubmit={save} className='space-y-3'>
+        {BATTERY_SOURCE_CHOICES.map((c) => (
+          <label key={c.value} className='flex cursor-pointer gap-2.5 rounded-lg border border-line px-3 py-2.5 text-[12.5px]'>
+            <input type='radio' name='battery-source' value={c.value} checked={choice === c.value} onChange={() => setChoice(c.value)} />
+            <span>
+              <span className='font-medium text-fg'>{c.label}</span>
+              <span className='block text-muted'>{c.hint}</span>
+            </span>
+          </label>
+        ))}
+        <p className='rounded-lg border border-line bg-panel-2 px-3 py-2.5 text-[12px] text-fg-2'>
+          Only change this after checking the sign against the battery’s state of charge. Stored readings are not changed: energy history, live values,
+          charts and alerts of this site are recalculated from them. The BMS option is refused when the site’s readings carry no BMS power.
+        </p>
       </form>
     </Dialog>
   )

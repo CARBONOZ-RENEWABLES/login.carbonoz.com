@@ -5,6 +5,12 @@ import { RedisService } from 'src/redis/redis.service';
 import { LIVE_STALE_MS, SolarKeys } from '../solar.keys';
 import { LiveDevice } from '../store/solar-store.service';
 import {
+  applyBatterySourceToDevices,
+  batterySourceOf,
+  historySource,
+  scaleStats,
+} from './battery-source';
+import {
   assembleCellDrift,
   cellDriftPipeline,
   driftBucketSeconds,
@@ -60,6 +66,8 @@ export class SolarReadService {
    * Latest reading per device: the Redis live snapshot of each installation,
    * falling back to the newest MongoDB sample for installations whose
    * snapshot expired. `updatedAt` is the newest reading's own timestamp.
+   * The site's battery source is applied here, so the overview, device list
+   * and Telegram (which all read this) show the same battery power.
    */
   async latest(site: Site): Promise<{
     updatedAt: string | null;
@@ -92,7 +100,7 @@ export class SolarReadService {
     return {
       updatedAt,
       source: live ? 'live' : devices.length ? 'archive' : 'none',
-      devices,
+      devices: applyBatterySourceToDevices(devices, batterySourceOf(site)),
     };
   }
 
@@ -311,17 +319,28 @@ export class SolarReadService {
         ? q.bucketSeconds
         : BUCKETS_S.find((b) => spanS / b <= MAX_POINTS) ?? 86400;
     const bucketMs = bucketS * 1000;
+    // The site's battery source: a battery power series may come from
+    // another stored metric (the BMS reading), converted to + = charging.
+    const src = historySource(q.kind, q.metric, batterySourceOf(site));
+    const sq = { ...q, metric: src.metric };
     // Hour-or-longer buckets come from the rollups; raw samples fill in
     // while the rollups are still being built (first days after deploy).
     let rows: HistoryRow[] = [];
     if (bucketS >= 3600 && bucketS % 3600 === 0)
-      rows = await this.rollupHistory(site, q, from, to, bucketMs);
+      rows = await this.rollupHistory(site, sq, from, to, bucketMs);
     if (!rows.length) {
       if (to.getTime() - from.getTime() > MAX_HISTORY_DAYS * 86400_000)
         rows = [];
-      else rows = await this.rawHistory(site, q, from, to, bucketMs);
+      else rows = await this.rawHistory(site, sq, from, to, bucketMs);
     }
-    return this.historyResult(site, q, from, to, bucketS, rows);
+    return this.historyResult(
+      site,
+      q,
+      from,
+      to,
+      bucketS,
+      rows.map((r) => scaleStats(r, src.factor)),
+    );
   }
 
   private async rawHistory(

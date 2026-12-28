@@ -25,6 +25,13 @@ export interface EnergyRow {
   /** The bucket isn't over yet (today, this month, this year). */
   inProgress: boolean
   completeness: number | null
+  /** Share of expected readings with battery power (0–1). */
+  batteryCompleteness: number | null
+  /**
+   * Battery power covers less of the bucket than the other readings (e.g. the
+   * BMS value started later): battery totals of this bucket are partial.
+   */
+  batteryIncomplete: boolean
   hasData: boolean
 }
 
@@ -58,6 +65,9 @@ export function toRow(b: EnergyBucket, now = Date.now()): EnergyRow {
     batteryDischarged,
     coverage: pvCoverage(b.loadKwh, gridImport),
     completeness: b.completeness,
+    batteryCompleteness: b.batteryCompleteness ?? null,
+    batteryIncomplete:
+      hasData && b.batteryCompleteness != null && b.batteryCompleteness < COMPLETE_AT && b.batteryCompleteness < (b.completeness ?? 1),
     incomplete: hasData && (b.partial || (b.completeness != null && b.completeness < COMPLETE_AT)),
     inProgress,
     hasData,
@@ -81,6 +91,24 @@ export function totals(rows: EnergyRow[]) {
   // Coverage over the buckets that have both values, so a gap doesn't skew it.
   const both = rows.filter((r) => r.consumption != null && r.gridImport != null)
   return { ...t, coverage: pvCoverage(sum(both.map((r) => r.consumption)), sum(both.map((r) => r.gridImport))) }
+}
+
+/**
+ * When battery energy is missing for part of the shown period because the
+ * selected battery reading (BMS) started later: the date it starts, or
+ * 'none' when there is no such reading yet. null = nothing to point out.
+ */
+export function batteryDataNotice(
+  data: { batterySource?: { source: string }; batteryDataFrom?: string | null; firstDataAt: string | null; buckets: { start: string; end: string }[] },
+): { kind: 'from'; at: string } | { kind: 'none' } | null {
+  if (data.batterySource?.source !== 'BMS' || data.batteryDataFrom === undefined || !data.firstDataAt) return null
+  if (data.batteryDataFrom === null) return { kind: 'none' }
+  const from = Date.parse(data.batteryDataFrom)
+  // Only when the shown period has readings from before the BMS start.
+  const shownStart = data.buckets.length ? Date.parse(data.buckets[0].start) : Infinity
+  const shownEnd = data.buckets.length ? Date.parse(data.buckets[data.buckets.length - 1].end) : -Infinity
+  const earliest = Math.max(shownStart, Date.parse(data.firstDataAt))
+  return earliest < from && earliest < shownEnd ? { kind: 'from', at: data.batteryDataFrom } : null
 }
 
 /** Calendar key → a UTC date on that day, so formatting never shifts it by the viewer's zone. */

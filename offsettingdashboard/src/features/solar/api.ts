@@ -160,6 +160,8 @@ export interface EnergyBucket {
   partial: boolean
   expectedHours: number
   completeness: number | null
+  /** The same share for the battery power alone (lower when the battery reading started later). Absent from older APIs. */
+  batteryCompleteness?: number | null
   pvKwh: number | null
   loadKwh: number | null
   /** Energy while grid_power_w was positive / negative (sign convention mapped in the adapter). */
@@ -184,6 +186,10 @@ export interface EnergyHistory {
   firstDataAt: string | null
   installations: number
   sources: { device: 'SYSTEM'; pv: string; load: string; grid: string; battery: string }
+  /** The site's battery power source (admin setting); absent from older APIs = inverter. */
+  batterySource?: { source: 'INVERTER' } | { source: 'BMS'; bmsPositive: 'CHARGING' | 'DISCHARGING' }
+  /** BMS source only: first reading with the BMS battery power (null = none yet). Battery energy before it is missing. */
+  batteryDataFrom?: string | null
   method: string
   buckets: EnergyBucket[]
 }
@@ -200,6 +206,8 @@ export const solarApi = baseAPI.injectEndpoints({
     getSolarOverview: b.query<Envelope<SolarOverview>, string>({ query: (siteId) => `/solar/sites/${siteId}/overview`, providesTags: (_r, _e, siteId) => [{ type: 'Solar-Site', id: siteId }] }),
     getSolarHistory: b.query<Envelope<HistoryResult>, { siteId: string; metric: string; kind: DeviceKind; deviceId?: string; from: string; to: string }>({
       query: ({ siteId, ...q }) => ({ url: `/solar/sites/${siteId}/history`, params: Object.fromEntries(Object.entries(q).filter(([, v]) => v != null)) }),
+      // Per site: an admin change of the battery source refetches open battery charts.
+      providesTags: (_r, _e, { siteId }) => [{ type: 'Solar-Site', id: siteId }],
     }),
     getSolarEvents: b.query<Envelope<SolarEvent[]>, { siteId: string; active?: boolean; limit?: number }>({
       query: ({ siteId, ...q }) => ({ url: `/solar/sites/${siteId}/events`, params: Object.fromEntries(Object.entries(q).filter(([, v]) => v != null)) }),

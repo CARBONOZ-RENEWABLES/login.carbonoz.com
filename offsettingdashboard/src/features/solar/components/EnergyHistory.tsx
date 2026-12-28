@@ -2,9 +2,9 @@ import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { ReactNode, useMemo, useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, LabelList, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Button, Card, CardHeader, EmptyState, ErrorState, Segmented, useChartTheme } from '../../../design'
-import { formatNumber, useT } from '../../../i18n'
+import { formatDate, formatNumber, useT } from '../../../i18n'
 import { EnergyRange, EnergyTz, useGetSolarEnergyQuery } from '../api'
-import { bucketLabel, EnergyRow, formatKwh, formatPct, periodLabel, Resolution, toRow, totals } from '../energy'
+import { batteryDataNotice, bucketLabel, EnergyRow, formatKwh, formatPct, periodLabel, Resolution, toRow, totals } from '../energy'
 import { GrafanaChart } from './GrafanaChart'
 import { COLORS, Series, SERIES_LABEL } from './energyStyle'
 import { EnergyTable } from './EnergyTable'
@@ -41,6 +41,7 @@ export function EnergyHistory({ siteId, siteName }: { siteId: string; siteName?:
   const rows = useMemo(() => (data ? data.buckets.map((b) => toRow(b)) : []), [data])
   const res: Resolution = data?.resolution ?? (range === '30d' ? 'day' : range === '1y' ? 'month' : 'year')
   const anyData = rows.some((r) => r.hasData)
+  const batteryNotice = data ? batteryDataNotice(data) : null
   const go = (anchor: string | null | undefined) => anchor && setAnchors((a) => ({ ...a, [range]: anchor }))
 
   return (
@@ -89,6 +90,13 @@ export function EnergyHistory({ siteId, siteName }: { siteId: string; siteName?:
         <EmptyState title={t('energy.empty')} description={data.firstDataAt ? t('energy.emptyPeriod') : t('energy.emptyNever')} />
       ) : (
         <div className={q.isFetching ? 'opacity-70 transition-opacity' : undefined}>
+          {batteryNotice && (
+            <p role='note' data-testid='battery-data-notice' className='mb-3 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[12px] leading-relaxed text-fg-2'>
+              {batteryNotice.kind === 'none'
+                ? t('energy.batteryNone')
+                : t('energy.batteryFrom', { date: formatDate(new Date(batteryNotice.at), { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }, data.timezone) })}
+            </p>
+          )}
           <Charts rows={rows} res={res} nav={{ earlier: () => go(data.previousAnchor), later: data.nextAnchor ? () => go(data.nextAnchor) : undefined }} />
           <EnergyTable siteId={siteId} siteName={siteName ?? ''} timezone={data.timezone} timezoneLabel={tzLabel} chartRows={rows} chartRes={res} />
           <p className='mt-2 text-[11.5px] leading-relaxed text-subtle'>{t('energy.method')}</p>
@@ -208,6 +216,7 @@ function EnergyTooltip({ active, payload, res, series }: { active?: boolean; pay
       ) : p.incomplete && p.completeness != null ? (
         <p className='mt-1 text-muted'>{t('energy.incompleteShare', { pct: formatPct(p.completeness * 100) })}</p>
       ) : null}
+      {series.some((s) => s === 'batteryCharged' || s === 'batteryDischarged') && <BatteryNote p={p} />}
     </div>
   )
 }
@@ -381,8 +390,16 @@ function BatteryFlowTooltip({ active, payload }: { active?: boolean; payload?: r
         </p>
       )}
       {p.inProgress ? <p className='mt-1 text-muted'>{t('energy.inProgress')}</p> : p.incomplete && p.completeness != null ? <p className='mt-1 text-muted'>{t('energy.incompleteShare', { pct: formatPct(p.completeness * 100) })}</p> : null}
+      <BatteryNote p={p} />
     </div>
   )
+}
+
+/** Battery readings cover less of the bucket than the others (e.g. the BMS value started later). */
+function BatteryNote({ p }: { p: EnergyRow }) {
+  const t = useT()
+  if (!p.batteryIncomplete || p.batteryCompleteness == null) return null
+  return <p className='mt-1 text-muted'>{t('energy.batteryIncompleteShare', { pct: formatPct(p.batteryCompleteness * 100) })}</p>
 }
 
 /**
